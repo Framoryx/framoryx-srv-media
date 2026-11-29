@@ -5,3 +5,22 @@ spring:
     import: classpath:configs/resilience.yaml
   main:
     banner-mode: "off"
+
+logging:
+  config: classpath:logback-spring.xml
+  charset:
+    console: UTF-8
+  level:
+    root: ${LOG_LEVEL_ROOT:INFO}
+  structured:
+    format:
+      console: logstash
+    json:
+      add:
+        "[service.name]": ${spring.application.name}
+
+management:
+  tracing:
+    baggage:
+      correlation:
+        fields: []

@@ -1,0 +1,117 @@
+package com.clau.framoryxsrvmedia.observability
+
+import com.clau.framoryxsrvmedia.adapter.`in`.context.RequestContext
+import io.micrometer.tracing.Tracer
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.slf4j.LoggerFactory
+import org.slf4j.MDC
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestComponent
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
+import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.RestController
+import tools.jackson.databind.json.JsonMapper
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureTracing(export = true)
+@Import(TraceabilityTestConfiguration::class)
+@ExtendWith(OutputCaptureExtension::class)
+class StructuredTraceabilityTest {
+    @LocalServerPort
+    private var port: Int = 0
+
+    private val mapper = JsonMapper.builder().build()
+
+    @Test
+    fun `log JSON captura MDC e acompanha spans filhos mesmo sem amostragem`(output: CapturedOutput) {
+        val parentTrace = "1234567890abcdef1234567890abcdef"
+        val remoteSpan = "1234567890abcdef"
+        val request = HttpRequest.newBuilder(URI("http://localhost:$port/traceability-test"))
+            .header("traceparent", "00-$parentTrace-$remoteSpan-00")
+            .header("X-Correlation-ID", "correlation-do-header")
+            .header("X-Journal-ID", "journal-do-header")
+            .header("X-Session-ID", "session-do-header")
+            .header("X-Request-ID", "request-forjado")
+            .header("X-Trace-ID", "trace-forjado")
+            .header("X-Span-ID", "span-forjado")
+            .build()
+        val response = HttpClient.newHttpClient().use { it.send(request, HttpResponse.BodyHandlers.ofString()) }
+        assertEquals(200, response.statusCode())
+        val body = mapper.readValue(response.body(), Map::class.java)
+        assertEquals(parentTrace, body["traceId"])
+        assertNotEquals(remoteSpan, body["spanId"])
+        assertNotEquals(body["spanId"], body["childSpanId"])
+        assertEquals(body["spanId"], body["restoredSpanId"])
+        assertEquals("false", body["sampled"])
+        assertNotEquals("request-forjado", body["requestId"])
+        assertEquals("correlation-do-header", body["correlationId"])
+        assertEquals("journal-do-header", body["journalId"])
+        assertEquals("session-do-header", body["sessionId"])
+        assertEquals(body["requestId"], response.headers().firstValue("X-Request-ID").orElseThrow())
+        assertLog(output.all, "Requisição de rastreabilidade validada", body, body["spanId"])
+        assertLog(output.all, "Span filho de rastreabilidade validado", body, body["childSpanId"])
+        LoggerFactory.getLogger(javaClass).info("Log fora de requisição validado")
+        val outside = record(output.all, "Log fora de requisição validado")
+        RequestContext.mdcKeys.plus(listOf("traceId", "spanId")).forEach { assertFalse(outside.containsKey(it)) }
+    }
+
+    private fun assertLog(output: String, message: String, body: Map<*, *>, expectedSpan: Any?) {
+        val log = record(output, message)
+        RequestContext.mdcKeys.plus("traceId").forEach { assertEquals(body[it], log[it], it) }
+        assertEquals(expectedSpan, log["spanId"])
+    }
+
+    private fun record(output: String, message: String): Map<*, *> = assertNotNull(
+        output.lineSequence().filter { it.startsWith("{") }
+            .mapNotNull { runCatching { mapper.readValue(it, Map::class.java) }.getOrNull() }
+            .lastOrNull { it["message"] == message },
+        "Registro JSON não encontrado: $message",
+    )
+}
+
+@TestConfiguration(proxyBeanMethods = false)
+class TraceabilityTestConfiguration {
+    @Bean
+    fun traceabilityProbe(tracer: Tracer) = TraceabilityProbe(tracer)
+}
+
+@TestComponent
+@RestController
+class TraceabilityProbe(private val tracer: Tracer) {
+    private val logger = LoggerFactory.getLogger(javaClass)
+
+    @GetMapping("/traceability-test")
+    fun inspect(): Map<String, String> {
+        val result = assertNotNull(RequestContext.current()).mdcValues().toMutableMap()
+        result["traceId"] = assertNotNull(MDC.get("traceId"))
+        result["spanId"] = assertNotNull(MDC.get("spanId"))
+        result["sampled"] = tracer.currentSpan()?.context()?.sampled().toString()
+        logger.info("Requisição de rastreabilidade validada")
+        val child = tracer.nextSpan().name("traceability.child").start()
+        try {
+            tracer.withSpan(child).use {
+                result["childSpanId"] = assertNotNull(MDC.get("spanId"))
+                logger.info("Span filho de rastreabilidade validado")
+            }
+        } finally {
+            child.end()
+        }
+        result["restoredSpanId"] = assertNotNull(MDC.get("spanId"))
+        return result
+    }
+}
