@@ -1,8 +1,11 @@
 package com.clau.framoryxsrvmedia.observability
 
 import com.clau.framoryxsrvmedia.adapter.`in`.context.RequestContext
+import com.clau.framoryxsrvmedia.application.exception.DomainException
 import io.micrometer.tracing.Tracer
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.junit.jupiter.api.extension.ExtendWith
 import org.slf4j.LoggerFactory
 import org.slf4j.MDC
@@ -16,6 +19,7 @@ import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import tools.jackson.databind.json.JsonMapper
 import java.net.URI
@@ -70,6 +74,36 @@ class StructuredTraceabilityTest {
         RequestContext.mdcKeys.plus(listOf("traceId", "spanId")).forEach { assertFalse(outside.containsKey(it)) }
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = [409, 500])
+    fun `handler emits structured error fields and MDC in real JSON`(status: Int, output: CapturedOutput) {
+        val request = HttpRequest.newBuilder(URI("http://localhost:$port/traceability-error-test?status=$status"))
+            .header("X-Correlation-ID", "error-correlation")
+            .header("X-Journal-ID", "error-journal")
+            .header("X-Session-ID", "error-session")
+            .build()
+        val response = HttpClient.newHttpClient().use { it.send(request, HttpResponse.BodyHandlers.ofString()) }
+        assertEquals(status, response.statusCode())
+        val body = mapper.readValue(response.body(), Map::class.java)
+        assertEquals("Mensagem definida pela exceção.", body["message"])
+        val log = record(output.all, "Falha no processamento da requisição HTTP.")
+        assertEquals("http.request.failed", log["event"])
+        assertEquals(status, log["http.status_code"])
+        assertEquals("GET", log["http.request.method"])
+        assertEquals("/traceability-error-test", log["url.path"])
+        assertEquals(DomainException::class.java.name, log["exception.type"])
+        assertEquals(if (status == 500) "ERROR" else "WARN", log["level"])
+        assertNotNull(log["stack_trace"])
+        RequestContext.mdcKeys.plus(listOf("traceId", "spanId")).forEach {
+            assertFalse(body.containsKey(it), it)
+            assertNotNull(log[it], it)
+        }
+        assertEquals("error-correlation", log["correlationId"])
+        assertEquals("error-journal", log["journalId"])
+        assertEquals("error-session", log["sessionId"])
+        assertEquals(response.headers().firstValue("X-Request-ID").orElseThrow(), log["requestId"])
+    }
+
     private fun assertLog(output: String, message: String, body: Map<*, *>, expectedSpan: Any?) {
         val log = record(output, message)
         RequestContext.mdcKeys.plus("traceId").forEach { assertEquals(body[it], log[it], it) }
@@ -94,6 +128,9 @@ class TraceabilityTestConfiguration {
 @RestController
 class TraceabilityProbe(private val tracer: Tracer) {
     private val logger = LoggerFactory.getLogger(javaClass)
+
+    @GetMapping("/traceability-error-test")
+    fun fail(@RequestParam status: Int): Nothing = throw DomainException(status = status, message = "Mensagem definida pela exceção.")
 
     @GetMapping("/traceability-test")
     fun inspect(): Map<String, String> {
