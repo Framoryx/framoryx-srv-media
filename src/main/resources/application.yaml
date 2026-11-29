@@ -26,6 +26,7 @@ framoryx:
       queue: ${RABBIT_MQ_EXTRACTION_QUEUE:framoryx.extraction.requests}
       exchange: ${RABBIT_MQ_EXTRACTION_EXCHANGE:framoryx.extraction}
       routing-key: ${RABBIT_MQ_EXTRACTION_ROUTING_KEY:extraction.requested}
+      confirm-timeout: ${RABBIT_MQ_CONFIRM_TIMEOUT:10s}
 
 logging:
   config: classpath:logback-spring.xml
