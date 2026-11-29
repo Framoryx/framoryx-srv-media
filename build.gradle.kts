@@ -29,6 +29,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-restclient")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
+    implementation("org.springframework.boot:spring-boot-starter-rabbitmq")
     implementation("tools.jackson.module:jackson-module-kotlin")
     implementation("io.github.resilience4j:resilience4j-all:$resilience4jVersion")
     implementation("io.github.resilience4j:resilience4j-spring-boot4:$resilience4jVersion")
@@ -40,6 +41,7 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-opentelemetry-test")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit5")
+    testImplementation("org.testcontainers:testcontainers-rabbitmq")
     testCompileOnly("org.projectlombok:lombok")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testAnnotationProcessor("org.projectlombok:lombok")
@@ -53,4 +55,23 @@ kotlin {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+}
+
+
+tasks.named<Test>("test") {
+    useJUnitPlatform {
+        excludeTags("rabbitmq-integration")
+    }
+}
+
+tasks.register<Test>("rabbitmqIntegrationTest") {
+    description = "Valida topologia, roteamento e confirmações com RabbitMQ real em container temporário."
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform {
+        includeTags("rabbitmq-integration")
+    }
+    shouldRunAfter(tasks.test)
+    outputs.upToDateWhen { false }
 }
