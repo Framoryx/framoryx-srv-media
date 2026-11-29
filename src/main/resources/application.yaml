@@ -1,3 +1,7 @@
 spring:
   application:
     name: framoryx-srv-media
+  config:
+    import: classpath:configs/resilience.yaml
+  main:
+    banner-mode: "off"

@@ -20,6 +20,8 @@ repositories {
     mavenCentral()
 }
 
+val resilience4jVersion = "2.4.0"
+
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.springframework.boot:spring-boot-starter-micrometer-metrics")
@@ -27,6 +29,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("tools.jackson.module:jackson-module-kotlin")
+    implementation("io.github.resilience4j:resilience4j-all:$resilience4jVersion")
+    implementation("io.github.resilience4j:resilience4j-spring-boot4:$resilience4jVersion")
     compileOnly("org.projectlombok:lombok")
     runtimeOnly("io.micrometer:micrometer-registry-otlp")
     annotationProcessor("org.projectlombok:lombok")
