@@ -114,6 +114,10 @@ A resposta devolve os três IDs efetivos e o `X-Request-ID` local. `X-Trace-ID`,
 
 O filtro restaura somente seus quatro campos ao sair, inclusive em erros, preservando os demais campos do MDC. Redispatches ASYNC/ERROR reutilizam o contexto da requisição. O bridge mantém trace/span de acordo com o span ativo, inclusive quando o trace não é amostrado. Logs fora de uma operação não recebem IDs artificiais.
 
+Spans graváveis recebem os atributos `requestId`, `correlationId`, `journalId` e `sessionId` quando o contexto estiver disponível. O filtro enriquece o span HTTP já iniciado; `RequestContextSpanProcessor` enriquece centralmente os novos spans, incluindo integrações e spans filhos. A lista de atributos é explícita, sem copiar campos arbitrários do MDC ou criar labels de métricas. `traceId` e `spanId` permanecem nos campos nativos do tracing. Sem contexto ou sem span gravável, nenhum identificador é inventado; a política de amostragem permanece inalterada.
+
+No Grafana/Tempo, um exemplo de consulta pelos atributos é `{ span.correlationId = "identificador-da-jornada" }`. Os testes verificam os atributos dos spans concluídos no SDK, incluindo HTTP real local, sucesso, erro e tarefas concorrentes com contexto propagado. Isso não equivale a validar a ingestão em um APM remoto.
+
 ### Chamadas internas e tarefas
 
 Para destinos internos autorizados a receber os três IDs, injete o `RestClient` com `@Qualifier("internalRestClient")`. Ele deriva do builder instrumentado do Spring Boot e adiciona somente os três headers customizados. O builder padrão e clientes para terceiros não recebem essa propagação customizada automaticamente. Não configure esses headers estaticamente em clientes reutilizados.

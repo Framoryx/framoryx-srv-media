@@ -9,6 +9,8 @@ import org.springframework.core.Ordered
 import org.springframework.core.annotation.Order
 import com.clau.framoryxsrvmedia.adapter.`in`.context.RequestContext
 import com.clau.framoryxsrvmedia.adapter.`in`.context.RequestContextScope
+import com.clau.framoryxsrvmedia.adapter.observability.RequestContextSpanAttributes
+import io.opentelemetry.api.trace.Span
 import java.util.UUID
 
 @Component
@@ -36,7 +38,10 @@ class ContextRequestFilter : OncePerRequestFilter() {
         response.setHeader(JOURNAL_ID_HEADER_NAME, context.journalId)
         response.setHeader(SESSION_ID_HEADER_NAME, context.sessionId)
         response.setHeader("X-Request-ID", context.requestId)
-        RequestContextScope(context).use { filterChain.doFilter(request, response) }
+        RequestContextScope(context).use {
+            RequestContextSpanAttributes.enrich(Span.current(), context)
+            filterChain.doFilter(request, response)
+        }
     }
 
     override fun shouldNotFilterAsyncDispatch() = false
