@@ -1,4 +1,9 @@
+import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
+import org.gradle.testing.jacoco.tasks.JacocoReport
+import java.math.BigDecimal
+
 plugins {
+    jacoco
     kotlin("jvm") version "2.4.21"
     kotlin("plugin.spring") version "2.4.21"
     id("org.springframework.boot") version "4.2.0"
@@ -74,4 +79,76 @@ tasks.register<Test>("rabbitmqIntegrationTest") {
     }
     shouldRunAfter(tasks.test)
     outputs.upToDateWhen { false }
+}
+
+
+jacoco {
+    toolVersion = "0.8.16"
+}
+
+dependencyLocking {
+    lockAllConfigurations()
+    lockMode.set(LockMode.STRICT)
+}
+
+val coverageExecutions = files(
+    layout.buildDirectory.file("jacoco/test.exec"),
+    layout.buildDirectory.file("jacoco/rabbitmqIntegrationTest.exec"),
+)
+
+fun verifyCoverageInputs() {
+    coverageExecutions.files.forEach { evidence ->
+        check(evidence.isFile && evidence.length() > 0) {
+            "Evidência de cobertura ausente ou vazia: ${evidence.name}"
+        }
+    }
+    check(sourceSets.main.get().output.classesDirs.asFileTree.files.any { it.extension == "class" }) {
+        "Classes de produção ausentes para verificar cobertura."
+    }
+}
+
+tasks.register<JacocoReport>("ciCoverageReport") {
+    group = "verification"
+    description = "Combina cobertura dos testes comuns e da integração RabbitMQ sem excluir classes."
+    dependsOn(tasks.classes)
+    mustRunAfter(tasks.test, tasks.named("rabbitmqIntegrationTest"))
+    setOnlyIf { true }
+    executionData(coverageExecutions)
+    sourceSets(sourceSets.main.get())
+    reports {
+        xml.required = true
+        html.required = true
+        csv.required = false
+    }
+    doFirst { verifyCoverageInputs() }
+}
+
+tasks.register<JacocoCoverageVerification>("ciCoverageVerification") {
+    group = "verification"
+    description = "Exige pelo menos 80% de linhas cobertas no serviço completo."
+    dependsOn(tasks.named("ciCoverageReport"))
+    setOnlyIf { true }
+    executionData(coverageExecutions)
+    sourceSets(sourceSets.main.get())
+    violationRules {
+        rule {
+            limit {
+                counter = "LINE"
+                value = "COVEREDRATIO"
+                minimum = BigDecimal("0.80")
+            }
+        }
+    }
+    doFirst {
+        verifyCoverageInputs()
+        check(layout.buildDirectory.file("reports/jacoco/ciCoverageReport/ciCoverageReport.xml").get().asFile.let { it.isFile && it.length() > 0 }) {
+            "Relatório XML de cobertura ausente ou vazio."
+        }
+    }
+}
+
+tasks.register("qualityCheck") {
+    group = "verification"
+    description = "Executa testes comuns, integração real e gate global de cobertura."
+    dependsOn(tasks.test, tasks.named("rabbitmqIntegrationTest"), tasks.named("ciCoverageVerification"))
 }

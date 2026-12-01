@@ -1,0 +1,352 @@
+name: CI do serviço de mídia
+'on':
+  pull_request:
+    branches:
+    - main
+  push:
+    branches:
+    - main
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  workflow-validation:
+    name: Validação do workflow
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+    - name: Obter código
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Instalar actionlint verificado
+      run: bash scripts/ci/install-tool.sh actionlint
+    - name: Validar workflow
+      run: actionlint
+    - name: Validar sintaxe dos scripts
+      run: |-
+        bash -n scripts/ci/install-tool.sh
+        PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pycache" python3 -m py_compile scripts/ci/*.py
+  wrapper-validation:
+    name: Integridade do Gradle Wrapper
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+    - name: Obter código
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Validar Gradle Wrapper
+      uses: gradle/actions/wrapper-validation@0723195856401067f7a2779048b490ace7a47d7c
+  gate-tests:
+    name: Testes dos gates de CI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+    - name: Obter código
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Preparar Python de validação
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version: '3.14'
+        cache: pip
+        cache-dependency-path: scripts/ci/requirements.txt
+    - name: Instalar validadores com hashes fixos
+      run: python -m pip install --disable-pip-version-check --require-hashes -r scripts/ci/requirements.txt
+    - name: Testar rejeição de evidências inválidas
+      run: PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests/ci -p "*_test.py"
+    - name: Conferir agregação e Actions fixas
+      run: python scripts/ci/validate-workflow.py
+  contracts:
+    name: Contratos de coordenação e mensagem
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+    - name: Obter código
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Preparar Python de validação
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version: '3.14'
+        cache: pip
+        cache-dependency-path: scripts/ci/requirements.txt
+    - name: Instalar validadores com hashes fixos
+      run: python -m pip install --disable-pip-version-check --require-hashes -r scripts/ci/requirements.txt
+    - name: Validar OpenAPI, exemplos e inteiros exatos
+      run: python scripts/ci/check-contracts.py
+  unit-tests:
+    name: Testes comuns JVM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+    - name: Obter código
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Preparar Java 25
+      uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      with:
+        distribution: temurin
+        java-version: '25'
+        cache: gradle
+    - name: Executar testes sem broker
+      run: ./gradlew test --no-daemon
+    - name: Preservar evidências
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: testes-comuns
+        path: |-
+          build/jacoco/test.exec
+          build/test-results/test
+          build/reports/tests/test
+        if-no-files-found: error
+        retention-days: 7
+    needs:
+    - wrapper-validation
+  integration-tests:
+    name: Integração real com RabbitMQ
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - name: Obter código
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Preparar Java 25
+      uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      with:
+        distribution: temurin
+        java-version: '25'
+        cache: gradle
+    - name: Conferir runtime de containers
+      run: docker info
+    - name: Executar integração com broker efêmero
+      run: ./gradlew rabbitmqIntegrationTest --no-daemon
+    - name: Preservar evidências
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: integracao-rabbitmq
+        path: |-
+          build/jacoco/rabbitmqIntegrationTest.exec
+          build/test-results/rabbitmqIntegrationTest
+          build/reports/tests/rabbitmqIntegrationTest
+        if-no-files-found: error
+        retention-days: 7
+    needs:
+    - wrapper-validation
+  coverage:
+    name: Cobertura mínima de 80% de linhas
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+    - name: Obter código
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Preparar Java 25
+      uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      with:
+        distribution: temurin
+        java-version: '25'
+        cache: gradle
+    - name: Recuperar testes-comuns
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: testes-comuns
+        path: build
+    - name: Recuperar integracao-rabbitmq
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: integracao-rabbitmq
+        path: build
+    - name: Aplicar gate Gradle combinado
+      run: ./gradlew ciCoverageVerification --no-daemon
+    - name: Exigir evidência XML e cobertura global
+      run: python3 scripts/ci/check-coverage.py build/reports/jacoco/ciCoverageReport/ciCoverageReport.xml
+    - name: Preservar evidências
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: cobertura-jacoco
+        path: build/reports/jacoco/ciCoverageReport
+        if-no-files-found: error
+        retention-days: 7
+    needs:
+    - unit-tests
+    - integration-tests
+  build:
+    name: Compilação e JAR executável
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+    - name: Obter código
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Preparar Java 25
+      uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      with:
+        distribution: temurin
+        java-version: '25'
+        cache: gradle
+    - name: Construir artefato executável
+      run: ./gradlew bootJar --no-daemon
+    - name: Conferir conteúdo e gerar checksum
+      run: python3 scripts/ci/prepare-artifact.py
+    - name: Preservar evidências
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: jar-executavel
+        path: dist
+        if-no-files-found: error
+        retention-days: 7
+    needs:
+    - wrapper-validation
+  secrets:
+    name: Segredos no histórico Git
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+    - name: Obter código
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+    - name: Instalar Gitleaks verificado
+      run: bash scripts/ci/install-tool.sh gitleaks
+    - name: Bloquear segredos do histórico
+      run: |-
+        mkdir -p reports
+        gitleaks git --log-opts=--all --redact=100 --no-banner --report-format=json --report-path=reports/gitleaks.json .
+    - name: Preservar evidências
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: segredos-historico
+        path: reports/gitleaks.json
+        if-no-files-found: error
+        retention-days: 7
+  dependencies:
+    name: Vulnerabilidades das dependências
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - name: Obter código
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Instalar Trivy verificado
+      run: bash scripts/ci/install-tool.sh trivy
+    - name: Bloquear HIGH e CRITICAL inclusive sem correção
+      run: |-
+        mkdir -p reports
+        trivy fs --no-progress --scanners vuln --include-dev-deps --list-all-pkgs --severity HIGH,CRITICAL --ignorefile /dev/null --exit-code 1 --format json --output reports/trivy-dependencies.json --skip-dirs build --skip-dirs .git --skip-dirs .gradle --skip-dirs .kotlin .
+        python3 scripts/ci/check-trivy-report.py reports/trivy-dependencies.json gradle
+    - name: Preservar evidências
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: seguranca-dependencias
+        path: reports/trivy-dependencies.json
+        if-no-files-found: error
+        retention-days: 7
+  package-security:
+    name: Vulnerabilidades do JAR executável
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - name: Obter código
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Recuperar jar-executavel
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: jar-executavel
+        path: dist
+    - name: Validar checksum do artefato
+      run: sha256sum --check --strict framoryx-srv-media.jar.sha256
+      working-directory: dist
+    - name: Instalar Trivy verificado
+      run: bash scripts/ci/install-tool.sh trivy
+    - name: Bloquear vulnerabilidades e comprovar análise Java
+      run: |-
+        mkdir -p reports
+        trivy rootfs --no-progress --scanners vuln --list-all-pkgs --severity HIGH,CRITICAL --ignorefile /dev/null --exit-code 1 --format json --output reports/trivy-jar.json dist
+        python3 scripts/ci/check-trivy-report.py reports/trivy-jar.json jar
+    - name: Preservar evidências
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: seguranca-jar
+        path: reports/trivy-jar.json
+        if-no-files-found: error
+        retention-days: 7
+    needs:
+    - build
+  infrastructure:
+    name: Configuração de infraestrutura
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - name: Obter código
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Instalar Trivy verificado
+      run: bash scripts/ci/install-tool.sh trivy
+    - name: Bloquear configurações HIGH e CRITICAL aplicáveis
+      run: |-
+        mkdir -p reports
+        trivy config --severity HIGH,CRITICAL --ignorefile /dev/null --exit-code 1 --format json --output reports/trivy-config.json .
+        python3 scripts/ci/check-trivy-report.py reports/trivy-config.json config
+    - name: Preservar evidências
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: seguranca-configuracao
+        path: reports/trivy-config.json
+        if-no-files-found: error
+        retention-days: 7
+  required-checks:
+    name: Verificações internas obrigatórias
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+    - name: Obter código
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Exigir sucesso de todos os jobs internos
+      run: python3 scripts/ci/check-required-jobs.py
+      env:
+        JOB_RESULTS: ${{ toJSON(needs) }}
+        REQUIRED_JOBS: '["workflow-validation", "wrapper-validation", "gate-tests", "contracts", "unit-tests", "integration-tests", "coverage", "build",
+          "secrets", "dependencies", "package-security", "infrastructure"]'
+    needs:
+    - workflow-validation
+    - wrapper-validation
+    - gate-tests
+    - contracts
+    - unit-tests
+    - integration-tests
+    - coverage
+    - build
+    - secrets
+    - dependencies
+    - package-security
+    - infrastructure
+    if: always()

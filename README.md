@@ -57,6 +57,14 @@ TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock \
 
 Isso não troca o contexto Docker padrão. Com Docker Desktop ativo e descoberto automaticamente por Testcontainers, essas variáveis não são necessárias.
 
+## Contratos de coordenação e CI
+
+O [contrato serviço–worker](docs/contracts/extraction-coordination.md) e seu [OpenAPI3.1.1](docs/contracts/extraction-coordination.openapi.yaml) formalizam acquire, lookup, renew, complete e fail. A revisão0.1.1-draft mantém os IDs no body, int64 exato e idempotência/fencing, com autenticação e persistência como pré-condições ainda pendentes de implementação.
+
+A [CI do serviço](docs/ci.md) tem13 jobs separados e descritivos, incluindo testes comuns, integração RabbitMQ, cobertura combinada mínima80%, contratos, build e segurança. Para executar a verificação completa local: `./gradlew qualityCheck bootJar`. A suíte simples continua em `./gradlew test`, sem Docker.
+
+O relatório JaCoCo não exclui classes de produção e reprova se faltar evidência de uma suíte. Trivy bloqueia HIGH/CRITICAL e Gitleaks verifica o histórico. Sonar externo foi preservado; sua aprovação não é simulada por um job interno.
+
 ## Domínio de mídia
 
 Os modelos em `domain` são Kotlin puro e usam somente Kotlin/JDK. Não possuem anotações JPA, dependências Spring, campos de rastreabilidade ou leitura de relógio/global. Identidades e instantes são fornecidos pelo chamador; IDs são strings opacas não brancas, sem exigir UUID.
