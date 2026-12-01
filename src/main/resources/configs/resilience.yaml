@@ -1,0 +1,60 @@
+resilience4j:
+  circuitbreaker:
+    metrics:
+      enabled: ${CIRCUIT_BREAKER_METRICS_ENABLED:true}
+    configs:
+      default:
+        failureRateThreshold: ${CIRCUIT_BREAKER_FAILURE_RATE_THRESHOLD:50}
+        slowCallRateThreshold: ${CIRCUIT_BREAKER_SLOW_CALL_RATE_THRESHOLD:100}
+        slowCallDurationThreshold: ${CIRCUIT_BREAKER_SLOW_CALL_DURATION_THRESHOLD:2s}
+        slidingWindowType: ${CIRCUIT_BREAKER_SLIDING_WINDOW_TYPE:COUNT_BASED}
+        slidingWindowSize: ${CIRCUIT_BREAKER_SLIDING_WINDOW_SIZE:100}
+        minimumNumberOfCalls: ${CIRCUIT_BREAKER_MINIMUM_NUMBER_OF_CALLS:100}
+        permittedNumberOfCallsInHalfOpenState: ${CIRCUIT_BREAKER_PERMITTED_NUMBER_OF_CALLS_IN_HALF_OPEN_STATE:10}
+        waitDurationInOpenState: ${CIRCUIT_BREAKER_WAIT_DURATION_IN_OPEN_STATE:30s}
+        automaticTransitionFromOpenToHalfOpenEnabled: ${CIRCUIT_BREAKER_AUTOMATIC_TRANSITION_FROM_OPEN_TO_HALF_OPEN_ENABLED:true}
+
+  retry:
+    metrics:
+      enabled: ${RETRY_METRICS_ENABLED:true}
+    configs:
+      default:
+        maxAttempts: ${RETRY_MAX_ATTEMPTS:3}
+        waitDuration: ${RETRY_WAIT_DURATION:500ms}
+        enableExponentialBackoff: ${RETRY_ENABLE_EXPONENTIAL_BACKOFF:true}
+        exponentialBackoffMultiplier: ${RETRY_EXPONENTIAL_BACKOFF_MULTIPLIER:2}
+
+  ratelimiter:
+    metrics:
+      enabled: ${RATE_LIMITER_METRICS_ENABLED:true}
+    configs:
+      default:
+        limitForPeriod: ${RATE_LIMITER_LIMIT_FOR_PERIOD:100}
+        limitRefreshPeriod: ${RATE_LIMITER_LIMIT_REFRESH_PERIOD:1s}
+        timeoutDuration: ${RATE_LIMITER_TIMEOUT_DURATION:0s}
+
+  bulkhead:
+    metrics:
+      enabled: ${BULKHEAD_METRICS_ENABLED:true}
+    configs:
+      default:
+        maxConcurrentCalls: ${BULKHEAD_MAX_CONCURRENT_CALLS:25}
+        maxWaitDuration: ${BULKHEAD_MAX_WAIT_DURATION:0s}
+
+  thread-pool-bulkhead:
+    metrics:
+      enabled: ${THREAD_POOL_BULKHEAD_METRICS_ENABLED:true}
+    configs:
+      default:
+        coreThreadPoolSize: ${THREAD_POOL_BULKHEAD_CORE_THREAD_POOL_SIZE:2}
+        maxThreadPoolSize: ${THREAD_POOL_BULKHEAD_MAX_THREAD_POOL_SIZE:4}
+        queueCapacity: ${THREAD_POOL_BULKHEAD_QUEUE_CAPACITY:100}
+        keepAliveDuration: ${THREAD_POOL_BULKHEAD_KEEP_ALIVE_DURATION:20ms}
+
+  timelimiter:
+    metrics:
+      enabled: ${TIME_LIMITER_METRICS_ENABLED:true}
+    configs:
+      default:
+        timeoutDuration: ${TIME_LIMITER_TIMEOUT_DURATION:3s}
+        cancelRunningFuture: ${TIME_LIMITER_CANCEL_RUNNING_FUTURE:true}

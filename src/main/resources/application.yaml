@@ -1,3 +1,48 @@
 spring:
   application:
     name: framoryx-srv-media
+  config:
+    import: classpath:configs/resilience.yaml
+  main:
+    banner-mode: "off"
+  rabbitmq:
+    host: ${RABBIT_MQ_HOST:localhost}
+    port: ${RABBIT_MQ_PORT:5672}
+    username: ${RABBIT_MQ_USERNAME:guest}
+    password: ${RABBIT_MQ_PASSWORD:guest}
+    virtual-host: ${RABBIT_MQ_VIRTUAL_HOST:/}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+      observation-enabled: true
+    listener:
+      simple:
+        observation-enabled: true
+
+framoryx:
+  rabbitmq:
+    extraction:
+      queue: ${RABBIT_MQ_EXTRACTION_QUEUE:framoryx.extraction.requests}
+      exchange: ${RABBIT_MQ_EXTRACTION_EXCHANGE:framoryx.extraction}
+      routing-key: ${RABBIT_MQ_EXTRACTION_ROUTING_KEY:extraction.requested}
+      confirm-timeout: ${RABBIT_MQ_CONFIRM_TIMEOUT:10s}
+
+logging:
+  config: classpath:logback-spring.xml
+  charset:
+    console: UTF-8
+  level:
+    root: ${LOG_LEVEL_ROOT:INFO}
+  structured:
+    format:
+      console: logstash
+    json:
+      add:
+        "[service.name]": ${spring.application.name}
+
+management:
+  tracing:
+    baggage:
+      correlation:
+        fields: []

@@ -1,0 +1,149 @@
+# Framoryx — serviço de mídia
+
+## RabbitMQ
+
+A configuração Kotlin em `adapter/out/broker/config` define uma topologia de extração com propriedades tipadas. O serviço usa o starter RabbitMQ AMQP 0.9.1 gerenciado pelo Spring Boot. Na versão 4.2, `spring-boot-starter-amqp` passou a atender AMQP 1.0 genérico; `spring-boot-starter-rabbitmq` é o starter correspondente às propriedades `spring.rabbitmq.*` e ao `RabbitTemplate`. Referência: [AMQP no Spring Boot](https://docs.spring.io/spring-boot/reference/messaging/amqp.html).
+
+| Recurso | Default | Variável de ambiente |
+|---|---|---|
+| Fila durável | `framoryx.extraction.requests` | `RABBIT_MQ_EXTRACTION_QUEUE` |
+| Exchange direta durável | `framoryx.extraction` | `RABBIT_MQ_EXTRACTION_EXCHANGE` |
+| Routing key | `extraction.requested` | `RABBIT_MQ_EXTRACTION_ROUTING_KEY` |
+| Host | `localhost` | `RABBIT_MQ_HOST` |
+| Porta | `5672` | `RABBIT_MQ_PORT` |
+| Virtual host | `/` | `RABBIT_MQ_VIRTUAL_HOST` |
+
+Credenciais usam `RABBIT_MQ_USERNAME` e `RABBIT_MQ_PASSWORD`; os defaults `guest` são para ambiente local. A topologia usa o prefixo `framoryx.rabbitmq.extraction`; nomes vazios impedem a inicialização. Fila e exchange não são autoexcluídas, e a fila não é exclusiva. O tipo de fila fica a cargo do broker, sem forçar classic/quorum ou definir TTL, DLQ e retentativas.
+
+`RabbitMQConfig` fornece os `Declarables`; o `RabbitAdmin` auto-configurado os declara ao estabelecer conexão com o broker. `ConnectionFactory`, `RabbitTemplate` e `RabbitAdmin` permanecem sob a auto-configuração do Spring Boot. Não existe conexão duplicada ou template manual. Os antigos placeholders `spring.rabbitmq.queueName` e `spring.rabbitmq.exchangename` foram substituídos pelas propriedades da topologia; não é mais necessário fornecê-los para iniciar os testes.
+
+Publisher confirms correlacionados, publisher returns e publicação mandatory estão habilitados. O publisher aguarda e trata confirms/returns; isso não substitui a gravação durável da intenção de despacho ou a idempotência do consumidor. A observação nativa do template e do listener simples está habilitada, usando o tracing existente; o publisher propaga os três IDs customizados nos headers AMQP e conserva o W3C nativo.
+
+O publisher está disponível por porta de saída, sem endpoint de negócio ou consumidor conectado. Política de ACK/retry e despacho durável seguem no próximo recorte. Os testes comuns verificam binding/defaults/overrides, topologia e auto-configuração sem broker. A tarefa separada de integração abaixo executa os mesmos componentes contra um RabbitMQ real temporário.
+
+### Publisher de extrações e logs centralizados
+
+A porta `ExtractionDispatcher` recebe `ExtractionDispatch(messageId, jobId)` e é implementada por `RabbitMQExtractionPublisher`. O adapter serializa JSON v1, publica mensagem persistente e aguarda confirms/returns com prazo configurável por `RABBIT_MQ_CONFIRM_TIMEOUT` (default 10s). Não realiza retries automáticos; resultado incerto permanece explícito na exceção. O [contrato de despacho](docs/contracts/extraction-requested-v1.md) detalha o corpo, os headers e as classificações de falha.
+
+`IntegrationExecutor` centraliza span interno, início/fim/falha e duração dos adapters. Os metadados seguros ficam em `context.*`; falhas tipadas têm `exception.code` e IDs de rastreabilidade vêm automaticamente do MDC/Logback. O publisher não contém logger próprio nem registra payload. HTTP interno e AMQP compartilham o helper dos três headers customizados. O W3C continua sob a instrumentação nativa dos clientes.
+
+Não há caso de uso de despacho conectado à persistência nesta etapa. O uso de AOP para log de casos de uso será avaliado junto do primeiro fluxo concreto, sem introduzir aspectos vazios ou publicar jobs antes de gravá-los duravelmente.
+
+### Teste de integração com RabbitMQ
+
+Execute `./gradlew rabbitmqIntegrationTest` com um daemon Docker disponível. Para executar todas as verificações: `./gradlew test rabbitmqIntegrationTest check bootJar`.
+
+A tarefa usa Testcontainers na versão gerenciada pelo Spring Boot e a imagem oficial `rabbitmq:4.4.1-management-alpine`, fixada somente como fixture de teste. Não define a versão do broker de produção. O container recebe credenciais temporárias, portas dinâmicas e topologia com nomes únicos; é encerrado ao terminar a classe. Não aponta para o broker da aplicação nem limpa filas externas.
+
+São verificados na tarefa de integração:
+
+- Declaração e re-declaração da fila/exchange duráveis configuradas.
+- Publicação na routing key correta, confirm positivo e recebimento dos mesmos bytes.
+- Publicação mandatory sem rota, com retorno `312 NO_ROUTE`, mesmo com confirm positivo do broker.
+- Publisher de aplicação com JSON v1, identidade estável, headers MDC/W3C e logs JSON reais.
+- Republicação possível sem alegar deduplicação pelo broker.
+
+O último caso demonstra que um confirm positivo, isoladamente, não significa entrega à fila. Os payloads são sondas técnicas; não constituem contrato de eventos do worker. Referência da API: [CorrelationData no Spring AMQP](https://docs.spring.io/spring-amqp/api/org/springframework/amqp/rabbit/connection/CorrelationData.html).
+
+A suíte `test`/`check` permanece independente do Docker. A integração precisa ser chamada explicitamente; sem runtime disponível, ela falha, sem converter ausência de infraestrutura em teste aprovado ou ignorado. Os relatórios ficam em `build/reports/tests/rabbitmqIntegrationTest`.
+
+Em Colima, use o socket do perfil desejado apenas na execução. Exemplo para o perfil local `checkout`, depois de iniciado:
+
+```sh
+DOCKER_HOST="unix://${HOME}/.colima/checkout/docker.sock" \
+TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock \
+./gradlew rabbitmqIntegrationTest
+```
+
+Isso não troca o contexto Docker padrão. Com Docker Desktop ativo e descoberto automaticamente por Testcontainers, essas variáveis não são necessárias.
+
+## Contratos de coordenação e CI
+
+O [contrato serviço–worker](docs/contracts/extraction-coordination.md) e seu [OpenAPI3.1.1](docs/contracts/extraction-coordination.openapi.yaml) formalizam acquire, lookup, renew, complete e fail. A revisão0.1.1-draft mantém os IDs no body, int64 exato e idempotência/fencing, com autenticação e persistência como pré-condições ainda pendentes de implementação.
+
+A [CI do serviço](docs/ci.md) tem13 jobs separados e descritivos, incluindo testes comuns, integração RabbitMQ, cobertura combinada mínima80%, contratos, build e segurança. Para executar a verificação completa local: `./gradlew qualityCheck bootJar`. A suíte simples continua em `./gradlew test`, sem Docker.
+
+O relatório JaCoCo não exclui classes de produção e reprova se faltar evidência de uma suíte. Trivy bloqueia HIGH/CRITICAL e Gitleaks verifica o histórico. Sonar externo foi preservado; sua aprovação não é simulada por um job interno.
+
+## Domínio de mídia
+
+Os modelos em `domain` são Kotlin puro e usam somente Kotlin/JDK. Não possuem anotações JPA, dependências Spring, campos de rastreabilidade ou leitura de relógio/global. Identidades e instantes são fornecidos pelo chamador; IDs são strings opacas não brancas, sem exigir UUID.
+
+| Package | Conteúdo |
+|---|---|
+| `domain.entity` | Video, ExtractionJob, ExtractionAttempt e ZipArchive |
+| `domain.valueobject` | ObjectReference, VideoSegment, ExtractionOptions e ExtractionResult |
+| `domain.enums` | ImageFormat e ExtractionMode |
+| `domain.policy` | RetentionPolicy |
+| `domain.validation` | Validações internas compartilhadas |
+| `domain.exception` | DomainValidationException |
+
+| Entidade | Responsabilidade |
+|---|---|
+| `Video` | Proprietário, referência do original, instante de upload concluído/aceito e retenção |
+| `ExtractionJob` | Solicitação vinculada a vídeo, solicitante, opções e instante da solicitação |
+| `ExtractionAttempt` | Identidade de uma tentativa vinculada ao job |
+| `ZipArchive` | Metadados do resultado disponível, com proprietário derivado do solicitante e retenção própria |
+
+`ObjectReference` preserva bucket, chave e versão opcional sem normalizar o conteúdo. `VideoSegment` representa `[start, end)`. `ExtractionOptions` exige ao menos um trecho, ordem cronológica e ausência de sobreposição; trechos adjacentes são válidos. Sampling exige intervalo positivo explícito e all frames usa intervalo zero. Formato é obrigatoriamente PNG ou JPEG, sem default de formato. A coleção de trechos é copiada e não pode ser modificada após a criação.
+
+`ExtractionResult` exige frames e bytes do ZIP positivos e duração de processamento não negativa. `ZipArchive.create` verifica os vínculos entre job, vídeo, tentativa e resultado; não aceita resultado de outra solicitação. A origem do vídeo permanece em `Video`, enquanto o job mantém sua identidade de vídeo; contratos de transporte e snapshots de execução serão mapeados pelos respectivos adapters. Durações usam `java.time.Duration`, preservando nanossegundos sem conversão para ponto flutuante; um futuro adapter do contrato Go deverá validar a faixa técnica int64 ao converter para nanossegundos.
+
+A retenção automática confirmada é de 7 dias por padrão para vídeo (24h a 30 dias), a partir do upload concluído e aceito, e 15 dias para ZIP (24h a 60 dias), a partir da disponibilidade. Criar outro ZIP não renova a validade do vídeo. Os modelos podem representar histórico; esses campos não executam exclusão física, autorização ou bloqueio de acesso.
+
+Este incremento é a base de metadados, sem máquina de estados de processamento. A coordenação de tentativas vigentes, idempotência, lease, concorrência e unicidade durável do ZIP oficial por job serão implementadas no recorte de coordenação/persistência. Construir um `ZipArchive` não confirma processamento no worker nem grava estado. Compartilhamento, notificações, expiração manual e mapeamento JPA não foram incluídos. A modelagem não escolhe banco nem cria novas regras de produto pendentes.
+
+Falhas de invariantes usam `DomainValidationException`, sem status HTTP; o adapter de entrada será responsável pela tradução quando os casos de uso forem conectados. Testes do domínio ficam em `src/test/kotlin/.../domain`, separados das implementações, e não precisam de Spring ou banco.
+
+## Rastreabilidade HTTP e logs
+
+O serviço usa Spring MVC, Micrometer Tracing e o bridge OpenTelemetry existentes. O Logback estruturado inclui automaticamente os campos do MDC no JSON; logs da aplicação não precisam repetir os identificadores como argumentos.
+
+| Campo no JSON | Origem | Propagação |
+|---|---|---|
+| `correlationId` | `X-Correlation-ID` | Preservado em chamadas HTTP internas |
+| `journalId` | `X-Journal-ID` | Preservado em chamadas HTTP internas |
+| `sessionId` | `X-Session-ID` | Preservado em chamadas HTTP internas |
+| `requestId` | UUID gerado pelo serviço | Local à requisição; não reutiliza `X-Request-ID` recebido |
+| `traceId` | Tracer, com extração W3C quando disponível | `traceparent`/`tracestate` pelo cliente instrumentado |
+| `spanId` | Span ativo do tracer | Novo nos spans filhos e nas chamadas instrumentadas |
+
+Os três headers customizados aceitam um valor não vazio e sem caracteres de controle. Na ausência, em branco, com caracteres de controle ou com múltiplos valores, o serviço gera um UUID substituto. Não há exigência de UUID para valores recebidos. Headers HTTP não distinguem maiúsculas de minúsculas.
+
+A resposta devolve os três IDs efetivos e o `X-Request-ID` local. `X-Trace-ID`, `X-Span-ID` e `X-Request-ID` recebidos não definem o contexto. O protocolo W3C continua sendo processado pelo tracer. Os IDs são metadados de diagnóstico e não concedem autorização.
+
+O filtro restaura somente seus quatro campos ao sair, inclusive em erros, preservando os demais campos do MDC. Redispatches ASYNC/ERROR reutilizam o contexto da requisição. O bridge mantém trace/span de acordo com o span ativo, inclusive quando o trace não é amostrado. Logs fora de uma operação não recebem IDs artificiais.
+
+Spans graváveis recebem os atributos `requestId`, `correlationId`, `journalId` e `sessionId` quando o contexto estiver disponível. O filtro enriquece o span HTTP já iniciado; `RequestContextSpanProcessor` enriquece centralmente os novos spans, incluindo integrações e spans filhos. A lista de atributos é explícita, sem copiar campos arbitrários do MDC ou criar labels de métricas. `traceId` e `spanId` permanecem nos campos nativos do tracing. Sem contexto ou sem span gravável, nenhum identificador é inventado; a política de amostragem permanece inalterada.
+
+No Grafana/Tempo, um exemplo de consulta pelos atributos é `{ span.correlationId = "identificador-da-jornada" }`. Os testes verificam os atributos dos spans concluídos no SDK, incluindo HTTP real local, sucesso, erro e tarefas concorrentes com contexto propagado. Isso não equivale a validar a ingestão em um APM remoto.
+
+### Chamadas internas e tarefas
+
+Para destinos internos autorizados a receber os três IDs, injete o `RestClient` com `@Qualifier("internalRestClient")`. Ele deriva do builder instrumentado do Spring Boot e adiciona somente os três headers customizados. O builder padrão e clientes para terceiros não recebem essa propagação customizada automaticamente. Não configure esses headers estaticamente em clientes reutilizados.
+
+O `TaskDecorator` captura/restaura o contexto no executor de aplicação auto-configurado pelo Spring. O customizer de thread pool bulkhead aplica a propagação à configuração `default` do registry Resilience4j auto-configurado, incluindo instâncias que a herdam. Executors, registries ou configurações independentes criados manualmente precisam integrar explicitamente esses mecanismos. Não há propagação automática para threads arbitrárias ou coroutines.
+
+Os IDs não são adicionados como tags de métricas. Métricas customizadas futuras devem usar `framoryx.app`.
+
+## Respostas de erro
+
+O `GlobalExceptionHandler` usa `ResponseEntityExceptionHandler` para conservar o tratamento HTTP do Spring MVC. O handler monta o envelope e registra a falha; mensagens de negócio e códigos HTTP da aplicação são definidos nas exceções, não no advice.
+
+`DomainException`, `ExternalDomainException` e `ExternalServiceUnavaibleException` carregam `status` e `message`. Seus valores são preservados, inclusive quando personalizados. Erros MVC mantêm status, headers e detalhe resolvido pelo framework; suberros preservam as mensagens dos validadores. Exceções sem classificação HTTP recebem status 500 e mantêm sua mensagem. Mensagens ausentes continuam nulas. Não há tabela de mensagens, política de retry ou classificação de dependências no handler.
+
+O envelope contém `status`, `timestamp` em epoch milliseconds, `message`, `path` sem query, `subErrors`. Os IDs de rastreabilidade são capturados automaticamente do MDC pelo Logback e não integram o corpo da resposta de erro. Não serializa Throwable, causa, stacktrace ou valor rejeitado. As mensagens das exceções e dos validadores fazem parte da resposta pública e devem ser escritas para esse uso.
+
+O handler permanece Kotlin e usa SLF4J explicitamente, mantendo a API fluente e os logs estruturados. `@Slf4j` não é aplicada porque [Kotlin ignora anotações Lombok em classes Kotlin](https://kotlinlang.org/docs/lombok.html).
+
+O log usa a API fluente SLF4J com `event=http.request.failed`, `http.status_code`, `http.request.method`, `url.path` e `exception.type`, incluindo a causa. O encoder Logback existente produz JSON e acrescenta os IDs do MDC. Falhas 5xx são registradas em ERROR e as demais em WARN. Os testes verificam os campos no JSON real, sem repetir IDs nos argumentos do logger.
+
+O advice cobre exceções resolvidas pelo Spring MVC; erros em filtros/antes do dispatcher e falhas após resposta comprometida pertencem às suas fronteiras. Configurações de autenticação, persistência e políticas de resiliência permanecem fora desta implementação.
+
+## Verificação
+
+Com Java 25 configurado, execute `./gradlew test` e `./gradlew check bootJar`.
+
+Os testes de observabilidade exercitam o filtro, sucesso/erro, concorrência, redispatch, executor Spring, thread pool bulkhead, cliente HTTP real local, W3C, spans filhos e JSON real do Logback. Exportadores OTLP ficam desabilitados nos testes. O bootstrap de teste exclui a auto-configuração JDBC para não exigir um banco nesta etapa; a configuração de DataSource de produção permanece pendente.
+
+Referências: [tracing no Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/tracing.html) e [MDC no Logback](https://logback.qos.ch/manual/mdc.html).
