@@ -25,7 +25,7 @@ O [JSON Schema](extraction-requested-v1.schema.json) descreve o corpo. A versão
 
 O limite de `message_id` é técnico do AMQP shortstr: até 255 bytes UTF-8. Não confundir bytes com quantidade de caracteres. O `jobId` permanece no JSON e não herda esse limite. A aplicação fornece ambos os IDs; o publisher não gera outra identidade lógica a cada publicação.
 
-Reentrega e republicação devem preservar `message_id`. Duas publicações com esse mesmo ID continuam podendo produzir duas mensagens no RabbitMQ: o broker não oferece deduplicação por essa propriedade. Cada chamada cria uma identidade de correlação de confirm própria, para que tentativas de transporte concorrentes não disputem o mesmo retorno. O futuro consumidor poderá mapear a identidade estável para a chave de aquisição idempotente do contrato de coordenação, depois de validado o fluxo completo; isso ainda não foi implementado.
+Reentrega e republicação devem preservar `message_id`. Duas publicações com esse mesmo ID continuam podendo produzir duas mensagens no RabbitMQ: o broker não oferece deduplicação por essa propriedade. Cada chamada cria uma identidade de correlação de confirm própria, para que tentativas de transporte concorrentes não disputem o mesmo retorno. A chave de aquisição identifica uma chamada lógica de um executor e não deve ser derivada somente do message_id, jobId ou requestId: executores de entregas duplicadas não podem compartilhar a mesma autorização. A identidade da mensagem permanece útil para correlacionar despacho e deduplicação, mas não transfere posse. O consumidor e o fluxo completo ainda não foram implementados. Veja o [contrato de coordenação](extraction-coordination.md).
 
 ## Roteamento e contexto
 
