@@ -1,7 +1,7 @@
 # Framoryx — serviço de mídia
 
 ## RabbitMQ
-
+ 
 A configuração Kotlin em `adapter/out/broker/config` define uma topologia de extração com propriedades tipadas. O serviço usa o starter RabbitMQ AMQP 0.9.1 gerenciado pelo Spring Boot. Na versão 4.2, `spring-boot-starter-amqp` passou a atender AMQP 1.0 genérico; `spring-boot-starter-rabbitmq` é o starter correspondente às propriedades `spring.rabbitmq.*` e ao `RabbitTemplate`. Referência: [AMQP no Spring Boot](https://docs.spring.io/spring-boot/reference/messaging/amqp.html).
 
 | Recurso | Default | Variável de ambiente |
