@@ -1,0 +1,15 @@
+management:
+  endpoints:
+    access:
+      max-permitted: read-only
+    web:
+      exposure:
+        include:
+          - health
+          - metrics
+          - prometheus
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true

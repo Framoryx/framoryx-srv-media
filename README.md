@@ -65,6 +65,34 @@ A [CI do serviço](docs/ci.md) tem13 jobs separados e descritivos, incluindo tes
 
 O relatório JaCoCo não exclui classes de produção e reprova se faltar evidência de uma suíte. Trivy bloqueia HIGH/CRITICAL e Gitleaks verifica o histórico. Sonar externo foi preservado; sua aprovação não é simulada por um job interno.
 
+## Actuator e métricas de resiliência
+
+O starter Actuator está habilitado e `configs/management.yaml` expõe somente `health`, `metrics` e `prometheus` por HTTP, com acesso no máximo de leitura. Os endpoints usam a mesma porta da aplicação e o prefixo `/actuator`. Detalhes dos componentes de saúde não são divulgados. Não há autenticação do Actuator configurada nesta etapa; a restrição de acesso na implantação permanece a definir.
+
+| Endpoint | Uso |
+|---|---|
+| `/actuator/health` | Saúde agregada, incluindo indicadores disponíveis, como RabbitMQ |
+| `/actuator/health/liveness` | Estado de vida da aplicação |
+| `/actuator/health/readiness` | Estado de prontidão da aplicação; não inclui automaticamente todas as dependências externas |
+| `/actuator/metrics` | Catálogo das métricas registradas |
+| `/actuator/metrics/{nome}` | Diagnóstico JSON de uma métrica, com filtro opcional por tags |
+| `/actuator/prometheus` | Coleta no formato Prometheus, utilizável por uma fonte de métricas do Grafana |
+
+Os seis binders Resilience4j já configurados continuam habilitados por padrão. Os nomes nativos incluem `resilience4j.circuitbreaker.calls`, `resilience4j.retry.calls`, `resilience4j.ratelimiter.available.permissions`, `resilience4j.bulkhead.available.concurrent.calls`, `resilience4j.bulkhead.queue.depth` (thread pool) e `resilience4j.timelimiter.calls`. As métricas aparecem quando as instâncias correspondentes são criadas nos registries e refletem suas execuções; configurar apenas `configs.default` não cria uma integração nem gera chamadas. Não há instância fictícia de produção nesta entrega.
+
+```sh
+curl http://localhost:8080/actuator/health/readiness
+curl http://localhost:8080/actuator/metrics
+curl http://localhost:8080/actuator/metrics/resilience4j.circuitbreaker.calls
+curl http://localhost:8080/actuator/prometheus
+```
+
+As variáveis `CIRCUIT_BREAKER_METRICS_ENABLED`, `RETRY_METRICS_ENABLED`, `RATE_LIMITER_METRICS_ENABLED`, `BULKHEAD_METRICS_ENABLED`, `THREAD_POOL_BULKHEAD_METRICS_ENABLED` e `TIME_LIMITER_METRICS_ENABLED` permitem desativar cada família. O registry OTLP existente foi preservado; Prometheus oferece uma opção adicional de coleta, sem provisionar servidor ou dashboard. Métricas de bibliotecas mantêm seus nomes nativos; o prefixo `framoryx.app` é reservado às métricas customizadas da aplicação. Identificadores de requisição/sessão não são tags de métricas.
+
+Os testes iniciam HTTP real, executam as seis políticas e verificam catálogo, valores de sucesso/falha/retry e saída Prometheus; outro contexto verifica os binders desativados. A indisponibilidade do RabbitMQ não é mascarada na configuração de produção: somente o teste sem broker desativa esse indicador. Exportação OTLP remota continua desabilitada nos testes.
+
+Referências: [endpoints do Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) e [métricas Resilience4j](https://resilience4j.readme.io/docs/getting-started-3).
+
 ## Domínio de mídia
 
 Os modelos em `domain` são Kotlin puro e usam somente Kotlin/JDK. Não possuem anotações JPA, dependências Spring, campos de rastreabilidade ou leitura de relógio/global. Identidades e instantes são fornecidos pelo chamador; IDs são strings opacas não brancas, sem exigir UUID.
