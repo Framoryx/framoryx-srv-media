@@ -2,7 +2,9 @@ spring:
   application:
     name: framoryx-srv-media
   config:
-    import: classpath:configs/resilience.yaml
+    import:
+      - classpath:configs/resilience.yaml
+      - classpath:configs/management.yaml
   main:
     banner-mode: "off"
   rabbitmq:
