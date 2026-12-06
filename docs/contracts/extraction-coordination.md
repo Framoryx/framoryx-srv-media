@@ -1,6 +1,6 @@
 # Contrato de coordenação de extrações — provedor Spring
 
-Estado: proposta revisável, versão `0.1.1-draft`, 30/11/2026. Este documento formaliza, na contraparte Spring, a proposta de coordenação elaborada no repositório do worker. Ele não afirma que endpoints, persistência ou adapter HTTP existam neste serviço. A [especificação OpenAPI 3.1.1](extraction-coordination.openapi.yaml) descreve a representação; este documento descreve garantias transacionais, de concorrência e de idempotência que um schema não demonstra, além do estado de implementação e das decisões pendentes.
+Estado: proposta revisável, versão `0.1.1-draft`, 30/11/2026. Este documento formaliza, na contraparte Spring, a proposta de coordenação elaborada no repositório do worker. Ele não afirma que endpoints, persistência de tentativas/leases ou adapter HTTP de coordenação existam neste serviço. O cadastro SQL inicial de vídeo/job/intenção está descrito em [persistência PostgreSQL](../database.md). A [especificação OpenAPI 3.1.1](extraction-coordination.openapi.yaml) descreve a representação; este documento descreve garantias transacionais, de concorrência e de idempotência que um schema não demonstra, além do estado de implementação e das decisões pendentes.
 
 A base é a proposta `0.1.0-draft` do worker (`docs/contracts/extraction-coordination.*` e RFC 0001 em `docs/rfcs/0001-extraction-execution.md` do repositório `Framoryx/framoryx-worker-extract`), também em revisão. Operações, rotas e campos foram preservados. Esta revisão descreve os cabeçalhos atuais do serviço, remove `x-request-id` do contrato de entrada e deixa o requestId local na resposta. A consulta sem efeitos não retorna conflito de tentativa (`409`); seus estados são resumidos na resposta 200. Estas clarificações diferenciam a revisão do draft de origem. Veja [Rastreabilidade](#rastreabilidade).
 
@@ -13,7 +13,7 @@ O serviço de mídia é a fonte de verdade de metadados, jobs, tentativas, resul
 | Repositório | `Framoryx/framoryx-worker-extract` | `framoryx-srv-media` (este repositório) |
 | Stack | Go | Kotlin, Spring Boot 4.2, Java 25 |
 | Papel | Orquestrar processamento e manipular bytes por portas | Autoridade de vídeos, jobs, tentativas, resultados e ZIPs |
-| Persistência de negócio | Sem escrita no banco do serviço | Não implementada; banco, migrações e mapeamentos não escolhidos |
+| Persistência de negócio | Sem escrita no banco do serviço | PostgreSQL/Flyway para cadastro de vídeo, job/trechos e intenção; tentativas, leases e resultado oficial ainda não implementados |
 | Mensageria | Consumidor ainda não implementado | Publisher AMQP implementado ([contrato v1](extraction-requested-v1.md)); sem outbox nem intenção durável conectada |
 | Coordenação HTTP | Futuro cliente das cinco operações | Futuro provedor; nenhum controller, rota ou caso de uso implementado |
 | Domínio | Modos, trechos e resultado validados | `ExtractionJob`, `ExtractionAttempt`, `ExtractionResult`, `ZipArchive` e objetos de valor, sem estado de tentativa ou lease |

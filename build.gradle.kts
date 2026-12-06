@@ -29,6 +29,7 @@ val resilience4jVersion = "2.4.0"
 
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
+    implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.springframework.boot:spring-boot-starter-micrometer-metrics")
     implementation("org.springframework.boot:spring-boot-starter-opentelemetry")
@@ -40,6 +41,8 @@ dependencies {
     implementation("io.github.resilience4j:resilience4j-all:$resilience4jVersion")
     implementation("io.github.resilience4j:resilience4j-spring-boot4:$resilience4jVersion")
     compileOnly("org.projectlombok:lombok")
+    runtimeOnly("org.postgresql:postgresql")
+    runtimeOnly("org.flywaydb:flyway-database-postgresql")
     runtimeOnly("io.micrometer:micrometer-registry-otlp")
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
     annotationProcessor("org.projectlombok:lombok")
@@ -49,6 +52,7 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit5")
     testImplementation("org.testcontainers:testcontainers-rabbitmq")
+    testImplementation("org.testcontainers:testcontainers-postgresql")
     testCompileOnly("org.projectlombok:lombok")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testAnnotationProcessor("org.projectlombok:lombok")
@@ -67,7 +71,7 @@ tasks.withType<Test> {
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("rabbitmq-integration")
+        excludeTags("rabbitmq-integration", "postgres-integration")
     }
 }
 
@@ -79,6 +83,17 @@ tasks.register<Test>("rabbitmqIntegrationTest") {
     useJUnitPlatform {
         includeTags("rabbitmq-integration")
     }
+    shouldRunAfter(tasks.test)
+    outputs.upToDateWhen { false }
+}
+
+
+tasks.register<Test>("postgresIntegrationTest") {
+    description = "Valida persistência, migrações, transações e métricas com PostgreSQL real temporário."
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("postgres-integration") }
     shouldRunAfter(tasks.test)
     outputs.upToDateWhen { false }
 }
@@ -96,6 +111,7 @@ dependencyLocking {
 val coverageExecutions = files(
     layout.buildDirectory.file("jacoco/test.exec"),
     layout.buildDirectory.file("jacoco/rabbitmqIntegrationTest.exec"),
+    layout.buildDirectory.file("jacoco/postgresIntegrationTest.exec"),
 )
 
 fun verifyCoverageInputs() {
@@ -113,7 +129,7 @@ tasks.register<JacocoReport>("ciCoverageReport") {
     group = "verification"
     description = "Combina cobertura dos testes comuns e da integração RabbitMQ sem excluir classes."
     dependsOn(tasks.classes)
-    mustRunAfter(tasks.test, tasks.named("rabbitmqIntegrationTest"))
+    mustRunAfter(tasks.test, tasks.named("rabbitmqIntegrationTest"), tasks.named("postgresIntegrationTest"))
     setOnlyIf { true }
     executionData(coverageExecutions)
     sourceSets(sourceSets.main.get())
@@ -152,5 +168,5 @@ tasks.register<JacocoCoverageVerification>("ciCoverageVerification") {
 tasks.register("qualityCheck") {
     group = "verification"
     description = "Executa testes comuns, integração real e gate global de cobertura."
-    dependsOn(tasks.test, tasks.named("rabbitmqIntegrationTest"), tasks.named("ciCoverageVerification"))
+    dependsOn(tasks.test, tasks.named("rabbitmqIntegrationTest"), tasks.named("postgresIntegrationTest"), tasks.named("ciCoverageVerification"))
 }

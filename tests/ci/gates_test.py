@@ -119,7 +119,7 @@ class GateTests(unittest.TestCase):
             contracts.check_examples(bad)
 
     def test_workflow_cannot_omit_gate_dependency_or_use_mutable_action_tags(self):
-        self.assertEqual(workflow.verify(ROOT / ".github/workflows/ci.yml"), 13)
+        self.assertEqual(workflow.verify(ROOT / ".github/workflows/ci.yml"), 14)
         document = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "ci.yml"
@@ -144,6 +144,93 @@ class GateTests(unittest.TestCase):
             path.write_text(yaml.safe_dump(bad))
             with self.assertRaises(ValueError):
                 workflow.verify(path)
+
+    def test_workflow_requires_postgres_suite_and_its_coverage_evidence(self):
+        document = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        required = document["jobs"]["required-checks"]
+        self.assertIn("postgres-tests", required["needs"])
+        self.assertIn("postgres-tests", json.loads(required["steps"][-1]["env"]["REQUIRED_JOBS"]))
+        self.assertIn("postgres-tests", document["jobs"]["coverage"]["needs"])
+
+        def without_postgres_job(bad):
+            del bad["jobs"]["postgres-tests"]
+            bad["jobs"]["required-checks"]["needs"].remove("postgres-tests")
+            env = bad["jobs"]["required-checks"]["steps"][-1]["env"]
+            env["REQUIRED_JOBS"] = json.dumps([name for name in json.loads(env["REQUIRED_JOBS"]) if name != "postgres-tests"])
+            bad["jobs"]["coverage"]["needs"].remove("postgres-tests")
+
+        def without_required_list_entry(bad):
+            env = bad["jobs"]["required-checks"]["steps"][-1]["env"]
+            env["REQUIRED_JOBS"] = json.dumps([name for name in json.loads(env["REQUIRED_JOBS"]) if name != "postgres-tests"])
+
+        def without_coverage_dependency(bad):
+            bad["jobs"]["coverage"]["needs"].remove("postgres-tests")
+
+        def without_coverage_download(bad):
+            bad["jobs"]["coverage"]["steps"] = [step for step in bad["jobs"]["coverage"]["steps"] if step.get("with", {}).get("name") != "integracao-postgres"]
+
+        def with_download_outside_build(bad):
+            for step in bad["jobs"]["coverage"]["steps"]:
+                if step.get("with", {}).get("name") == "integracao-postgres":
+                    step["with"]["path"] = "evidencias"
+
+        def upload_step(bad):
+            return next(step for step in bad["jobs"]["postgres-tests"]["steps"] if step.get("with", {}).get("name") == "integracao-postgres")
+
+        def without_exec_evidence(bad):
+            step = upload_step(bad)
+            step["with"]["path"] = step["with"]["path"].replace("build/jacoco/postgresIntegrationTest.exec\n", "")
+
+        def tolerating_missing_files(bad):
+            upload_step(bad)["with"]["if-no-files-found"] = "warn"
+
+        def uploading_only_on_success(bad):
+            del upload_step(bad)["if"]
+
+        def without_container_check(bad):
+            bad["jobs"]["postgres-tests"]["steps"] = [step for step in bad["jobs"]["postgres-tests"]["steps"] if step.get("run") != "docker info"]
+
+        def running_other_task(bad):
+            for step in bad["jobs"]["postgres-tests"]["steps"]:
+                if "postgresIntegrationTest" in str(step.get("run", "")):
+                    step["run"] = "./gradlew test --no-daemon"
+
+        def without_wrapper_dependency(bad):
+            bad["jobs"]["postgres-tests"]["needs"].remove("wrapper-validation")
+
+        mutations = [
+            without_postgres_job,
+            without_required_list_entry,
+            without_coverage_dependency,
+            without_coverage_download,
+            with_download_outside_build,
+            without_exec_evidence,
+            tolerating_missing_files,
+            uploading_only_on_success,
+            without_container_check,
+            running_other_task,
+            without_wrapper_dependency,
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ci.yml"
+            for mutate in mutations:
+                bad = copy.deepcopy(document)
+                mutate(bad)
+                path.write_text(yaml.safe_dump(bad))
+                with self.subTest(mutation=mutate.__name__), self.assertRaises(ValueError):
+                    workflow.verify(path)
+
+    def test_required_jobs_reject_postgres_suite_not_successful(self):
+        names = json.loads(yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["required-checks"]["steps"][-1]["env"]["REQUIRED_JOBS"])
+        self.assertEqual(len(names), 13)
+        results = {name: {"result": "success"} for name in names}
+        jobs.verify(results, names)
+        for result in ["failure", "cancelled", "skipped", None]:
+            with self.subTest(result=result), self.assertRaises(ValueError):
+                jobs.verify({**results, "postgres-tests": {"result": result}}, names)
+        missing = {name: value for name, value in results.items() if name != "postgres-tests"}
+        with self.assertRaises(ValueError):
+            jobs.verify(missing, names)
 
 
 if __name__ == "__main__":

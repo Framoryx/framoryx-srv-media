@@ -27,7 +27,7 @@ A porta `ExtractionDispatcher` recebe `ExtractionDispatch(messageId, jobId)` e �
 
 `IntegrationExecutor` centraliza span interno, início/fim/falha e duração dos adapters. Os metadados seguros ficam em `context.*`; falhas tipadas têm `exception.code` e IDs de rastreabilidade vêm automaticamente do MDC/Logback. O publisher não contém logger próprio nem registra payload. HTTP interno e AMQP compartilham o helper dos três headers customizados. O W3C continua sob a instrumentação nativa dos clientes.
 
-Não há caso de uso de despacho conectado à persistência nesta etapa. O uso de AOP para log de casos de uso será avaliado junto do primeiro fluxo concreto, sem introduzir aspectos vazios ou publicar jobs antes de gravá-los duravelmente.
+O cadastro durável de vídeo e de job com intenção de despacho está disponível por portas de persistência; ainda não há caso de uso ou relay conectado ao publisher. O uso de AOP para log de casos de uso será avaliado junto do primeiro fluxo concreto, sem introduzir aspectos vazios ou publicar jobs antes de gravá-los duravelmente.
 
 ### Teste de integração com RabbitMQ
 
@@ -61,7 +61,7 @@ Isso não troca o contexto Docker padrão. Com Docker Desktop ativo e descoberto
 
 O [contrato serviço–worker](docs/contracts/extraction-coordination.md) e seu [OpenAPI3.1.1](docs/contracts/extraction-coordination.openapi.yaml) formalizam acquire, lookup, renew, complete e fail. A revisão0.1.1-draft mantém os IDs no body, int64 exato e idempotência/fencing, com autenticação e persistência como pré-condições ainda pendentes de implementação.
 
-A [CI do serviço](docs/ci.md) tem13 jobs separados e descritivos, incluindo testes comuns, integração RabbitMQ, cobertura combinada mínima80%, contratos, build e segurança. Para executar a verificação completa local: `./gradlew qualityCheck bootJar`. A suíte simples continua em `./gradlew test`, sem Docker.
+A [CI do serviço](docs/ci.md) tem14 jobs separados e descritivos, incluindo testes comuns, integração RabbitMQ, cobertura combinada mínima80%, contratos, build e segurança. Para executar a verificação completa local: `./gradlew qualityCheck bootJar`. A suíte simples continua em `./gradlew test`, sem Docker.
 
 O relatório JaCoCo não exclui classes de produção e reprova se faltar evidência de uma suíte. Trivy bloqueia HIGH/CRITICAL e Gitleaks verifica o histórico. Sonar externo foi preservado; sua aprovação não é simulada por um job interno.
 
@@ -93,6 +93,14 @@ Os testes iniciam HTTP real, executam as seis políticas e verificam catálogo, 
 
 Referências: [endpoints do Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) e [métricas Resilience4j](https://resilience4j.readme.io/docs/getting-started-3).
 
+## PostgreSQL e métricas do banco
+
+O serviço usa PostgreSQL como único banco principal, com migrações Flyway e adapters SQL separados do domínio. `VideoStore` cadastra o original independentemente; `ExtractionRegistrationStore` grava job, trechos e intenção de despacho na mesma transação, sem publicar no RabbitMQ. Veja [configuração, garantias e testes](docs/database.md).
+
+A conexão usa `DATABASE_URL`, `DATABASE_USERNAME` e `DATABASE_PASSWORD`. O pool Hikari `framoryx-media` expõe métricas nativas `jdbc.connections.*` e `hikaricp.*` em `/actuator/metrics` e `/actuator/prometheus`. Elas cobrem conexões, espera, aquisição, uso e timeouts do pool; não são estatísticas internas completas do servidor nem medição de cada SQL. Não há IDs ou SQL como labels.
+
+A suíte `./gradlew postgresIntegrationTest` usa PostgreSQL real temporário. O `qualityCheck` combina essa evidência com testes comuns e RabbitMQ, sem excluir classes. Banco, usuários e implantação precisam ser fornecidos pelo ambiente; testes comuns continuam sem banco.
+
 ## Domínio de mídia
 
 Os modelos em `domain` são Kotlin puro e usam somente Kotlin/JDK. Não possuem anotações JPA, dependências Spring, campos de rastreabilidade ou leitura de relógio/global. Identidades e instantes são fornecidos pelo chamador; IDs são strings opacas não brancas, sem exigir UUID.
@@ -119,7 +127,7 @@ Os modelos em `domain` são Kotlin puro e usam somente Kotlin/JDK. Não possuem 
 
 A retenção automática confirmada é de 7 dias por padrão para vídeo (24h a 30 dias), a partir do upload concluído e aceito, e 15 dias para ZIP (24h a 60 dias), a partir da disponibilidade. Criar outro ZIP não renova a validade do vídeo. Os modelos podem representar histórico; esses campos não executam exclusão física, autorização ou bloqueio de acesso.
 
-Este incremento é a base de metadados, sem máquina de estados de processamento. A coordenação de tentativas vigentes, idempotência, lease, concorrência e unicidade durável do ZIP oficial por job serão implementadas no recorte de coordenação/persistência. Construir um `ZipArchive` não confirma processamento no worker nem grava estado. Compartilhamento, notificações, expiração manual e mapeamento JPA não foram incluídos. A modelagem não escolhe banco nem cria novas regras de produto pendentes.
+Este incremento é a base de metadados, sem máquina de estados de processamento. A coordenação de tentativas vigentes, idempotência, lease, concorrência e unicidade durável do ZIP oficial por job serão implementadas no recorte de coordenação/persistência. Construir um `ZipArchive` não confirma processamento no worker nem grava estado. Compartilhamento, notificações, expiração manual e mapeamento JPA não foram incluídos. O cadastro SQL de vídeo/job está disponível nos adapters de persistência. O domínio não depende do PostgreSQL nem cria novas regras de produto pendentes.
 
 Falhas de invariantes usam `DomainValidationException`, sem status HTTP; o adapter de entrada será responsável pela tradução quando os casos de uso forem conectados. Testes do domínio ficam em `src/test/kotlin/.../domain`, separados das implementações, e não precisam de Spring ou banco.
 
@@ -172,6 +180,6 @@ O advice cobre exceções resolvidas pelo Spring MVC; erros em filtros/antes do 
 
 Com Java 25 configurado, execute `./gradlew test` e `./gradlew check bootJar`.
 
-Os testes de observabilidade exercitam o filtro, sucesso/erro, concorrência, redispatch, executor Spring, thread pool bulkhead, cliente HTTP real local, W3C, spans filhos e JSON real do Logback. Exportadores OTLP ficam desabilitados nos testes. O bootstrap de teste exclui a auto-configuração JDBC para não exigir um banco nesta etapa; a configuração de DataSource de produção permanece pendente.
+Os testes de observabilidade exercitam o filtro, sucesso/erro, concorrência, redispatch, executor Spring, thread pool bulkhead, cliente HTTP real local, W3C, spans filhos e JSON real do Logback. Exportadores OTLP ficam desabilitados nos testes. O bootstrap de teste exclui a auto-configuração JDBC para não exigir um banco nesta etapa; a configuração de produção do DataSource vem de `configs/database.yaml` e do ambiente; a suíte PostgreSQL habilita seu banco temporário explicitamente.
 
 Referências: [tracing no Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/tracing.html) e [MDC no Logback](https://logback.qos.ch/manual/mdc.html).

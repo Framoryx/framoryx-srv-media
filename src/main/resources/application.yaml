@@ -5,6 +5,7 @@ spring:
     import:
       - classpath:configs/resilience.yaml
       - classpath:configs/management.yaml
+      - classpath:configs/database.yaml
   main:
     banner-mode: "off"
   rabbitmq:
