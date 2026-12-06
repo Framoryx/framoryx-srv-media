@@ -26,7 +26,10 @@ class IntegrationExecutor(private val tracer: Tracer) {
                 .addKeyValue("integration.system", system)
                 .addKeyValue("integration.operation", operation)
             metadata.forEach { (key, value) -> entry.addKeyValue("context.$key", value) }
-            if (terminal) entry.addKeyValue("duration_ms", (System.nanoTime() - startedAt) / 1_000_000)
+            if (terminal) {
+                entry.addKeyValue("duration_ms", (System.nanoTime() - startedAt) / 1_000_000)
+                    .addKeyValue("event.outcome", if (failure == null) "success" else "failure")
+            }
             if (failure != null) {
                 entry.addKeyValue("exception.type", failure.javaClass.name).setCause(failure)
             }
