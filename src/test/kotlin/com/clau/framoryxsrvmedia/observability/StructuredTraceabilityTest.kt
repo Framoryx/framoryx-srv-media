@@ -26,10 +26,13 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.util.concurrent.Callable
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureTracing(export = true)
@@ -45,7 +48,7 @@ class StructuredTraceabilityTest {
     fun `log JSON captura MDC e acompanha spans filhos mesmo sem amostragem`(output: CapturedOutput) {
         val parentTrace = "1234567890abcdef1234567890abcdef"
         val remoteSpan = "1234567890abcdef"
-        val request = HttpRequest.newBuilder(URI("http://localhost:$port/traceability-test"))
+        val request = HttpRequest.newBuilder(URI("http://localhost:$port/traceability-test?token=segredo-nao-logar"))
             .header("traceparent", "00-$parentTrace-$remoteSpan-00")
             .header("X-Correlation-ID", "correlation-do-header")
             .header("X-Journal-ID", "journal-do-header")
@@ -68,10 +71,26 @@ class StructuredTraceabilityTest {
         assertEquals("session-do-header", body["sessionId"])
         assertEquals(body["requestId"], response.headers().firstValue("X-Request-ID").orElseThrow())
         assertLog(output.all, "Requisição de rastreabilidade validada", body, body["spanId"])
+        assertCompletion(output, body, 200, "/traceability-test")
+        assertFalse(output.all.contains("segredo-nao-logar"))
         assertLog(output.all, "Span filho de rastreabilidade validado", body, body["childSpanId"])
         LoggerFactory.getLogger(javaClass).info("Log fora de requisição validado")
         val outside = record(output.all, "Log fora de requisição validado")
         RequestContext.mdcKeys.plus(listOf("traceId", "spanId")).forEach { assertFalse(outside.containsKey(it)) }
+    }
+
+    @Test
+    fun `async MVC completion preserves request identifiers and emits only one summary`(output: CapturedOutput) {
+        val request = HttpRequest.newBuilder(URI("http://localhost:$port/traceability-async-test"))
+            .header("X-Correlation-ID", "async-correlation")
+            .header("X-Journal-ID", "async-journal")
+            .header("X-Session-ID", "async-session")
+            .build()
+        val response = HttpClient.newHttpClient().use { it.send(request, HttpResponse.BodyHandlers.ofString()) }
+        assertEquals(200, response.statusCode())
+        val body = mapper.readValue(response.body(), Map::class.java)
+        assertEquals("async-correlation", body["correlationId"])
+        assertCompletion(output, body, 200, "/traceability-async-test")
     }
 
     @ParameterizedTest
@@ -98,10 +117,31 @@ class StructuredTraceabilityTest {
             assertFalse(body.containsKey(it), it)
             assertNotNull(log[it], it)
         }
+        assertCompletion(output, log, status, "/traceability-error-test")
+        assertEquals("failure", log["event.outcome"])
         assertEquals("error-correlation", log["correlationId"])
         assertEquals("error-journal", log["journalId"])
         assertEquals("error-session", log["sessionId"])
         assertEquals(response.headers().firstValue("X-Request-ID").orElseThrow(), log["requestId"])
+    }
+
+    private fun assertCompletion(output: CapturedOutput, context: Map<*, *>, status: Int, path: String) {
+        fun records() = output.all.lineSequence().filter { it.startsWith("{") }
+            .mapNotNull { runCatching { mapper.readValue(it, Map::class.java) }.getOrNull() }
+            .filter { it["event"] == "http.request.completed" && it["url.path"] == path }.toList()
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (records().isEmpty() && System.nanoTime() < deadline) Thread.sleep(5)
+        val records = records()
+        assertEquals(1, records.size)
+        val completion = records.single()
+        assertEquals(status, completion["http.status_code"])
+        assertEquals("GET", completion["http.request.method"])
+        assertEquals(if (status < 400) "success" else "failure", completion["event.outcome"])
+        assertEquals("framoryx-srv-media", completion["service.name"])
+        assertEquals(1, completion["schema.version"])
+        assertTrue((completion["duration_ms"] as Number).toLong() >= 0)
+        RequestContext.mdcKeys.plus(listOf("traceId", "spanId")).forEach { assertEquals(context[it], completion[it], it) }
+        assertFalse(completion.containsKey("stack_trace"))
     }
 
     private fun assertLog(output: String, message: String, body: Map<*, *>, expectedSpan: Any?) {
@@ -131,6 +171,9 @@ class TraceabilityProbe(private val tracer: Tracer) {
 
     @GetMapping("/traceability-error-test")
     fun fail(@RequestParam status: Int): Nothing = throw DomainException(status = status, message = "Mensagem definida pela exceção.")
+
+    @GetMapping("/traceability-async-test")
+    fun async(): Callable<Map<String, String>> = Callable { inspect() }
 
     @GetMapping("/traceability-test")
     fun inspect(): Map<String, String> {

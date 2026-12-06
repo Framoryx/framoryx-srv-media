@@ -133,7 +133,9 @@ Falhas de invariantes usam `DomainValidationException`, sem status HTTP; o adapt
 
 ## Rastreabilidade HTTP e logs
 
-O serviço usa Spring MVC, Micrometer Tracing e o bridge OpenTelemetry existentes. O Logback estruturado inclui automaticamente os campos do MDC no JSON; logs da aplicação não precisam repetir os identificadores como argumentos.
+O [padrão de logs](docs/logging.md) é compartilhado com o worker: JSON por linha, `@timestamp`, `level`, `message`, `service.name`, `schema.version` e `event`. Integrações registram resultado e duração centralmente; o término HTTP MVC usa método/path sem query/status/duração, sem duplicar o stack de erro.
+
+O serviço usa Spring MVC, Micrometer Tracing e o bridge OpenTelemetry existentes. O Logback com `FramoryxLogFormatter` inclui automaticamente os IDs do MDC no JSON e protege os campos canônicos contra sobreposição; logs da aplicação não precisam repetir os identificadores como argumentos.
 
 | Campo no JSON | Origem | Propagação |
 |---|---|---|

@@ -83,6 +83,7 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
     private fun logException(ex: Exception, status: HttpStatusCode, request: WebRequest) {
         log.atLevel(if (status.is5xxServerError) Level.ERROR else Level.WARN)
             .addKeyValue("event", "http.request.failed")
+            .addKeyValue("event.outcome", "failure")
             .addKeyValue("http.status_code", status.value())
             .addKeyValue("http.request.method", (request as? ServletWebRequest)?.request?.method)
             .addKeyValue("url.path", path(request))

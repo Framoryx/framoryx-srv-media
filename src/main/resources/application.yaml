@@ -39,10 +39,7 @@ logging:
     root: ${LOG_LEVEL_ROOT:INFO}
   structured:
     format:
-      console: logstash
-    json:
-      add:
-        "[service.name]": ${spring.application.name}
+      console: com.clau.framoryxsrvmedia.adapter.observability.FramoryxLogFormatter
 
 management:
   tracing:
