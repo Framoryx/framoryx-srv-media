@@ -8,6 +8,7 @@ import com.clau.framoryxsrvmedia.application.exception.PersistenceException
 import com.zaxxer.hikari.HikariDataSource
 import com.clau.framoryxsrvmedia.application.exception.PersistenceConflictException
 import com.clau.framoryxsrvmedia.application.exception.PersistenceConstraintException
+import com.clau.framoryxsrvmedia.application.message.DispatchContext
 import com.clau.framoryxsrvmedia.application.message.ExtractionDispatch
 import com.clau.framoryxsrvmedia.application.port.out.ExtractionRegistrationStore
 import com.clau.framoryxsrvmedia.application.port.out.VideoStore
@@ -136,7 +137,7 @@ class PostgresPersistenceIntegrationTest {
         val jobs = listOf(job(video).copy(options = options, requestedAt = Instant.MAX.minusSeconds(1)), job(video, ExtractionMode.ALL_FRAMES))
         jobs.forEach { job ->
             val dispatch = dispatch(job)
-            registrations.register(job, dispatch)
+            registrations.register(job, dispatch, context())
             assertEquals(job, registrations.findJobById(job.id))
             assertEquals(dispatch, registrations.findDispatchByMessageId(dispatch.messageId))
             assertEquals(1, count("extraction_jobs", "id", job.id))
@@ -150,9 +151,9 @@ class PostgresPersistenceIntegrationTest {
         videos.create(video)
         val first = job(video)
         val original = dispatch(first)
-        registrations.register(first, original)
+        registrations.register(first, original, context())
         val second = job(video)
-        assertFailsWith<PersistenceConflictException> { registrations.register(second, original.copy(jobId = second.id)) }
+        assertFailsWith<PersistenceConflictException> { registrations.register(second, original.copy(jobId = second.id), context()) }
         assertNull(registrations.findJobById(second.id))
         assertEquals(0, count("extraction_segments", "job_id", second.id))
         assertEquals(original, registrations.findDispatchByMessageId(original.messageId))
@@ -163,7 +164,7 @@ class PostgresPersistenceIntegrationTest {
     fun `missing video rejects registration without leaving a job or intent`() {
         val job = job(video())
         val dispatch = dispatch(job)
-        assertFailsWith<PersistenceConstraintException> { registrations.register(job, dispatch) }
+        assertFailsWith<PersistenceConstraintException> { registrations.register(job, dispatch, context()) }
         assertNull(registrations.findJobById(job.id))
         assertNull(registrations.findDispatchByMessageId(dispatch.messageId))
     }
@@ -175,9 +176,9 @@ class PostgresPersistenceIntegrationTest {
         assertFailsWith<PersistenceConflictException> { videos.create(video.copy(ownerId = "outro proprietário")) }
         assertEquals(video, videos.findById(video.id))
         val job = job(video)
-        registrations.register(job, dispatch(job))
+        registrations.register(job, dispatch(job), context())
         val rejected = ExtractionDispatch(UUID.randomUUID().toString(), job.id)
-        assertFailsWith<PersistenceConflictException> { registrations.register(job.copy(requestedBy = "outro solicitante"), rejected) }
+        assertFailsWith<PersistenceConflictException> { registrations.register(job.copy(requestedBy = "outro solicitante"), rejected, context()) }
         assertEquals(job, registrations.findJobById(job.id))
         assertNull(registrations.findDispatchByMessageId(rejected.messageId))
     }
@@ -187,9 +188,9 @@ class PostgresPersistenceIntegrationTest {
         val video = video()
         videos.create(video)
         val job = job(video)
-        assertFailsWith<IllegalArgumentException> { registrations.register(job, ExtractionDispatch("message", "other-job")) }
+        assertFailsWith<IllegalArgumentException> { registrations.register(job, ExtractionDispatch("message", "other-job"), context()) }
         for (message in listOf("á".repeat(128), "nul\u0000", "surrogate\uD800")) {
-            assertFailsWith<IllegalArgumentException> { registrations.register(job, ExtractionDispatch(message, job.id)) }
+            assertFailsWith<IllegalArgumentException> { registrations.register(job, ExtractionDispatch(message, job.id), context()) }
         }
         for (key in listOf("nul\u0000", "surrogate\uD800")) {
             val invalid = video().copy(source = ObjectReference("bucket", key))
@@ -198,7 +199,7 @@ class PostgresPersistenceIntegrationTest {
         }
         assertNull(registrations.findJobById(job.id))
         val accepted = ExtractionDispatch("á".repeat(127) + "a", job.id)
-        registrations.register(job, accepted)
+        registrations.register(job, accepted, context())
         assertEquals(accepted, registrations.findDispatchByMessageId(accepted.messageId))
     }
 
@@ -242,7 +243,7 @@ class PostgresPersistenceIntegrationTest {
         val results = Executors.newFixedThreadPool(2).use { pool ->
             jobs.map { job -> pool.submit(Callable {
                 barrier.await(5, TimeUnit.SECONDS)
-                runCatching { registrations.register(job, ExtractionDispatch(message, job.id)) }
+                runCatching { registrations.register(job, ExtractionDispatch(message, job.id), context()) }
             }) }.map { it.get(10, TimeUnit.SECONDS) }
         }
         assertEquals(1, results.count { it.isSuccess })
@@ -288,7 +289,7 @@ class PostgresPersistenceIntegrationTest {
         val video = video()
         videos.create(video)
         val job = job(video)
-        registrations.register(job, dispatch(job))
+        registrations.register(job, dispatch(job), context())
         tinyPool().use { pool ->
             val store = PostgresExtractionRegistrationStore(JdbcClient.create(pool), databaseExecutor(pool))
             assertEquals(job, store.findJobById(job.id))
@@ -321,12 +322,12 @@ class PostgresPersistenceIntegrationTest {
         val video = video()
         videos.create(video)
         val first = job(video)
-        registrations.register(first, dispatch(first))
+        registrations.register(first, dispatch(first), context())
         val contested = UUID.randomUUID().toString()
         val loser = job(video)
         independentConnection { owner ->
             owner.autoCommit = false
-            owner.prepareStatement("INSERT INTO extraction_dispatch_intents VALUES (?, ?, ?, ?)").use {
+            owner.prepareStatement("INSERT INTO extraction_dispatch_intents (message_id, job_id, created_at_seconds, created_at_nanos) VALUES (?, ?, ?, ?)").use {
                 it.setString(1, contested)
                 it.setString(2, first.id)
                 it.setLong(3, first.requestedAt.epochSecond)
@@ -334,7 +335,7 @@ class PostgresPersistenceIntegrationTest {
                 it.executeUpdate()
             }
             Executors.newSingleThreadExecutor().use { pool ->
-                val waiting = pool.submit(Callable { runCatching { registrations.register(loser, ExtractionDispatch(contested, loser.id)) } })
+                val waiting = pool.submit(Callable { runCatching { registrations.register(loser, ExtractionDispatch(contested, loser.id), context()) } })
                 try {
                     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
                     var locked = false
@@ -383,6 +384,8 @@ class PostgresPersistenceIntegrationTest {
             if (mode == ExtractionMode.SAMPLING) Duration.ofNanos(3) else Duration.ZERO,
         ), Instant.parse("2026-12-05T10:11:13.987654321Z"),
     )
+
+    private fun context() = DispatchContext("correlation", "journal", "session")
 
     private fun dispatch(job: ExtractionJob) = ExtractionDispatch(UUID.randomUUID().toString(), job.id)
 

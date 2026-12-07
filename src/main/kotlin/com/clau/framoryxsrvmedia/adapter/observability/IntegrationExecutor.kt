@@ -14,6 +14,7 @@ class IntegrationExecutor(private val tracer: Tracer) {
         system: String,
         operation: String,
         context: Map<String, String> = emptyMap(),
+        successLevel: Level = Level.INFO,
         action: () -> T,
     ): T {
         val metadata = context.toMap()
@@ -42,7 +43,7 @@ class IntegrationExecutor(private val tracer: Tracer) {
                 record(Level.DEBUG, "integration.started", "Integração iniciada.")
                 try {
                     action().also {
-                        record(Level.INFO, "integration.succeeded", "Integração concluída.", terminal = true)
+                        record(successLevel, "integration.succeeded", "Integração concluída.", terminal = true)
                     }
                 } catch (ex: Throwable) {
                     span.error(ex)

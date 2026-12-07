@@ -1,6 +1,6 @@
 # Contrato AMQP — solicitação de extração v1
 
-Estado: contrato emitido pelo publisher deste serviço; consumidor Go ainda não implementado. Não representa processamento ponta a ponta, persistência do job ou aceite de resultado pelo serviço.
+Estado: contrato emitido pelo publisher deste serviço; consumidor Go ainda não implementado. Não representa processamento ponta a ponta ou aceite de resultado pelo serviço. O fluxo interno registra job e intenção antes da publicação, conforme a [RFC de outbox](../rfcs/0001-solicitacao-outbox.md).
 
 ## Identidade e conteúdo
 
@@ -57,7 +57,9 @@ As falhas usam `MessagePublicationException.failure`, sem status HTTP embutido. 
 
 Conexão, confirms correlacionados, returns e mandatory são pré-condições do publisher. A configuração exige confirms/returns e a preparação verifica mandatory para a mensagem. Desabilitar esses mecanismos não pode transformar publicação sem rota em sucesso silencioso.
 
-Persistência do job, intenção durável/outbox, reconciliação de resultado incerto, política de repetição, aquisição/ACK do consumidor e autorização continuam fora desta entrega. Nenhum endpoint ou caso de uso publica antes de uma gravação durável nesta implementação, pois esse fluxo ainda não está conectado.
+`SubmitExtraction` grava job e intenção com contexto durável; `RelayExtraction` chama este publisher somente após reivindicar uma intenção confirmada no banco. Confirmação marca publicação, não processamento. As quatro falhas tipadas reagendam o mesmo `message_id`; falhas incertas e a janela confirm–gravação podem produzir duplicatas. Reserva técnica, fencing e configuração estão na [RFC 0001](../rfcs/0001-solicitacao-outbox.md).
+
+Aquisição/ACK do consumidor, autenticação, coordenação de tentativas, retenção da outbox, limite de tentativas e DLQ continuam pendentes. O relay automático permanece desabilitado por padrão.
 
 ## Logs e testes
 
@@ -65,7 +67,7 @@ As falhas tipadas de integração expõem `exception.code` no log (NOT_SENT, UNR
 
 O adapter não declara logger nem repete logs por etapa. `IntegrationExecutor` registra início em DEBUG e um terminal INFO/ERROR, duração monotônica, integração/operação e metadados seguros em `context.*` (job, mensagem, publicação, exchange e routing key). O Logback acrescenta os IDs a partir do MDC. Payload, credenciais e valores de retorno não são registrados pelo executor. O span interno é encerrado em sucesso/erro e o contexto anterior é restaurado; falhas, inclusive Error, são relançadas sem reclassificação pelo executor.
 
-AOP de casos de uso será considerado quando houver um caso de uso concreto. Este incremento não instala aspecto genérico sobre todos os métodos, não altera contratos de exceção e não cria caso de uso fictício para publicar sem persistência. O executor é síncrono; clientes assíncronos precisam aguardar a conclusão dentro do escopo ou ter executor apropriado para esse modelo.
+O escopo de tentativa do relay centraliza span, evento terminal e métrica, sem aspecto genérico sobre todos os métodos e sem logs repetidos em cada adapter. O caso de uso permanece independente dos frameworks. O executor é síncrono; clientes assíncronos precisam aguardar a conclusão dentro do escopo ou ter executor apropriado para esse modelo.
 
 Testes unitários verificam confirmações positivas/negativas, return com ACK, timeout, falha de conexão, confirmação excepcional, interrupção, estabilidade da identidade e limite UTF-8. Testes com broker real verificam JSON/propriedades, headers customizados, W3C nativo, logs JSON com MDC, retorno sem rota e duplicatas possíveis. Os testes de transporte usam o broker temporário da tarefa `rabbitmqIntegrationTest`.
 

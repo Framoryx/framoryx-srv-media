@@ -27,7 +27,9 @@ A porta `ExtractionDispatcher` recebe `ExtractionDispatch(messageId, jobId)` e �
 
 `IntegrationExecutor` centraliza span interno, início/fim/falha e duração dos adapters. Os metadados seguros ficam em `context.*`; falhas tipadas têm `exception.code` e IDs de rastreabilidade vêm automaticamente do MDC/Logback. O publisher não contém logger próprio nem registra payload. HTTP interno e AMQP compartilham o helper dos três headers customizados. O W3C continua sob a instrumentação nativa dos clientes.
 
-O cadastro durável de vídeo e de job com intenção de despacho está disponível por portas de persistência; ainda não há caso de uso ou relay conectado ao publisher. O uso de AOP para log de casos de uso será avaliado junto do primeiro fluxo concreto, sem introduzir aspectos vazios ou publicar jobs antes de gravá-los duravelmente.
+`SubmitExtraction` verifica a existência do vídeo e registra job, trechos e intenção com contexto durável na mesma transação de escrita. `RelayExtraction` reivindica uma mensagem por vez, publica fora da transação e marca o envio apenas após confirm positivo sem return. Reenvios preservam `messageId`; duplicatas continuam possíveis e exigirão consumidor idempotente. O relay automático fica desabilitado por padrão (`OUTBOX_RELAY_ENABLED=false`).
+
+A [RFC de solicitação e outbox](docs/rfcs/0001-solicitacao-outbox.md) detalha configuração, recuperação, testes e pendências; as [ADRs](docs/adrs/0001-postgresql-metadados.md) registram PostgreSQL, publicação durável e contexto. Não há endpoint público de solicitação ou coordenação de tentativas implementado.
 
 ### Teste de integração com RabbitMQ
 

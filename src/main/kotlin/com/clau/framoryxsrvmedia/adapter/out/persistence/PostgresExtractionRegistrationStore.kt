@@ -1,5 +1,6 @@
 package com.clau.framoryxsrvmedia.adapter.out.persistence
 
+import com.clau.framoryxsrvmedia.application.message.DispatchContext
 import com.clau.framoryxsrvmedia.application.message.ExtractionDispatch
 import com.clau.framoryxsrvmedia.application.port.out.ExtractionRegistrationStore
 import com.clau.framoryxsrvmedia.domain.entity.ExtractionJob
@@ -11,19 +12,23 @@ class PostgresExtractionRegistrationStore(
     private val jdbc: JdbcClient,
     private val database: DatabaseExecutor,
 ) : ExtractionRegistrationStore {
-    override fun register(job: ExtractionJob, dispatch: ExtractionDispatch) {
+    override fun register(job: ExtractionJob, dispatch: ExtractionDispatch, context: DispatchContext) {
         require(job.id == dispatch.jobId) { "A intenção de despacho não pertence à extração." }
-        PostgresText.validate(job.id, job.videoId, job.requestedBy, dispatch.messageId)
+        PostgresText.validate(job.id, job.videoId, job.requestedBy, dispatch.messageId, context.correlationId, context.journalId, context.sessionId, context.traceparent, context.tracestate)
         require(dispatch.messageId.toByteArray(Charsets.UTF_8).size <= 255) { "O identificador da mensagem excede o limite técnico AMQP de 255 bytes." }
         database.write("register-extraction") {
             insertJob(job)
             insertSegments(job)
             jdbc.sql("""
-                INSERT INTO extraction_dispatch_intents (message_id, job_id, created_at_seconds, created_at_nanos)
-                VALUES (:message, :job, :seconds, :nanos)
+                INSERT INTO extraction_dispatch_intents
+                    (message_id, job_id, created_at_seconds, created_at_nanos, context_version,
+                     correlation_id, journal_id, session_id, traceparent, tracestate)
+                VALUES (:message, :job, :seconds, :nanos, 1, :correlation, :journal, :session, :parent, :state)
             """.trimIndent()).params(mapOf(
                 "message" to dispatch.messageId, "job" to job.id,
                 "seconds" to job.requestedAt.epochSecond, "nanos" to job.requestedAt.nano,
+                "correlation" to context.correlationId, "journal" to context.journalId, "session" to context.sessionId,
+                "parent" to context.traceparent, "state" to context.tracestate,
             )).update()
         }
     }

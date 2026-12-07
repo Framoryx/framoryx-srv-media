@@ -60,3 +60,9 @@ O formatter não é um redator universal de strings: mensagens e atributos forne
 Os testes conferem JSON real do Logback, tipos e campos obrigatórios, spoofing de IDs/campos canônicos, exceção real, quebras de linha, concorrência, sucesso/erro HTTP e conclusão assíncrona única. O worker tem testes próprios do handler, contexto, normalização de erros e eventos de lifecycle. O cenário de banco com erro sensível continua verificando que os detalhes do registro não entram na cadeia de exceção nem no log.
 
 Referência: [structured logging no Spring Boot](https://docs.spring.io/spring-boot/reference/features/logging.html).
+
+## Relay da outbox
+
+`DurableDispatchContext` restaura os três IDs duráveis, cria um `requestId` por tentativa e um span `outbox.publish`. O escopo isola observation, span e baggage do chamador e os restaura ao encerrar, inclusive em erro. O contexto W3C persistido continua o trace original; sem ele nasce uma raiz. O evento terminal `outbox.attempt.completed` inclui `jobId`, `messageId`, `event.outcome` e `duration_ms`. Valores de resultado: `published` (INFO), `retry_scheduled` e `claim_lost` (WARN), e `error` (ERROR). Os eventos `integration.*` continuam detalhando cada acesso ao banco/broker. Sucessos de claim usam DEBUG, inclusive quando encontram mensagem, evitando INFO por polling ocioso; falhas continuam ERROR. O evento terminal da tentativa permanece visível em INFO/WARN/ERROR.
+
+O timer `framoryx.app.outbox.attempt` registra quantidade e duração por label `outcome`, com os mesmos quatro valores. Não usa IDs como labels e não contabiliza polls vazios. Não mede idade ou tamanho da fila, nem representa sucesso da extração. Falha de claim ocorre antes de conhecer a intenção/contexto e é registrada pelo executor PostgreSQL, sem inventar contexto de jornada.

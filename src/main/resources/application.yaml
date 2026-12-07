@@ -24,6 +24,11 @@ spring:
         observation-enabled: true
 
 framoryx:
+  outbox:
+    enabled: ${OUTBOX_RELAY_ENABLED:false}
+    poll-interval: ${OUTBOX_POLL_INTERVAL:1s}
+    claim-duration: ${OUTBOX_CLAIM_DURATION:30s}
+    retry-delay: ${OUTBOX_RETRY_DELAY:5s}
   rabbitmq:
     extraction:
       queue: ${RABBIT_MQ_EXTRACTION_QUEUE:framoryx.extraction.requests}

@@ -4,6 +4,7 @@ import com.clau.framoryxsrvmedia.adapter.observability.IntegrationExecutor
 import com.clau.framoryxsrvmedia.application.exception.PersistenceConflictException
 import com.clau.framoryxsrvmedia.application.exception.PersistenceConstraintException
 import com.clau.framoryxsrvmedia.application.exception.PersistenceException
+import org.slf4j.event.Level
 import org.springframework.dao.DataAccessException
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.dao.DuplicateKeyException
@@ -18,19 +19,23 @@ class DatabaseExecutor(
     private val transactions = TransactionTemplate(manager)
     private val reads = TransactionTemplate(manager).apply { isReadOnly = true }
 
-    fun <T> execute(operation: String, action: () -> T): T = integrations.execute("postgresql", operation) {
-        try {
-            action()
-        } catch (failure: DuplicateKeyException) {
-            throw PersistenceConflictException(failure)
-        } catch (failure: DataIntegrityViolationException) {
-            throw PersistenceConstraintException(failure)
-        } catch (failure: DataAccessException) {
-            throw PersistenceException("Falha ao acessar a persistência.", failure)
-        } catch (failure: TransactionException) {
-            throw PersistenceException("Falha na transação de persistência; reconcilie o resultado antes de repetir a operação.", failure)
+    fun <T> execute(operation: String, successLevel: Level = Level.INFO, action: () -> T): T =
+        integrations.execute("postgresql", operation, successLevel = successLevel) {
+            try {
+                action()
+            } catch (failure: DuplicateKeyException) {
+                throw PersistenceConflictException(failure)
+            } catch (failure: DataIntegrityViolationException) {
+                throw PersistenceConstraintException(failure)
+            } catch (failure: DataAccessException) {
+                throw PersistenceException("Falha ao acessar a persistência.", failure)
+            } catch (failure: TransactionException) {
+                throw PersistenceException("Falha na transação de persistência; reconcilie o resultado antes de repetir a operação.", failure)
+            }
         }
-    }
+
+    fun <T> transaction(operation: String, successLevel: Level = Level.INFO, action: () -> T): T? =
+        execute(operation, successLevel) { transactions.execute { action() } }
 
     fun <T> read(operation: String, action: () -> T): T? = execute(operation) {
         reads.execute { action() }
