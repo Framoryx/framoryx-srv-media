@@ -1,1 +1,2 @@
 com.clau.framoryxsrvmedia.adapter.out.persistence.PostgresPersistenceConfiguration
+com.clau.framoryxsrvmedia.adapter.in.outbox.OutboxConfiguration

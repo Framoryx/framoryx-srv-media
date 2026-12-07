@@ -1,6 +1,7 @@
 package com.clau.framoryxsrvmedia.adapter.out.persistence
 
 import com.clau.framoryxsrvmedia.adapter.observability.IntegrationExecutor
+import com.clau.framoryxsrvmedia.application.port.out.ExtractionOutbox
 import com.clau.framoryxsrvmedia.application.port.out.ExtractionRegistrationStore
 import com.clau.framoryxsrvmedia.application.port.out.VideoStore
 import org.springframework.boot.autoconfigure.AutoConfiguration
@@ -16,6 +17,10 @@ class PostgresPersistenceConfiguration {
     @Bean
     fun databaseExecutor(integrations: IntegrationExecutor, transactions: PlatformTransactionManager) =
         DatabaseExecutor(integrations, transactions)
+
+    @Bean
+    fun extractionOutbox(jdbc: JdbcClient, database: DatabaseExecutor): ExtractionOutbox =
+        PostgresExtractionOutbox(jdbc, database)
 
     @Bean
     fun videoStore(jdbc: JdbcClient, database: DatabaseExecutor): VideoStore = PostgresVideoStore(jdbc, database)
