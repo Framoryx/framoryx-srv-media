@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: framoryx-media
+  labels:
+    app.kubernetes.io/part-of: framoryx
+    app.kubernetes.io/managed-by: kubectl
+    framoryx.environment: local

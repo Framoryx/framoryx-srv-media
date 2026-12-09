@@ -1,0 +1,35 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: framoryx-media
+resources:
+- namespace.yaml
+- media-deployment.yaml
+- media-service.yaml
+- postgres-deployment.yaml
+- postgres-service.yaml
+- rabbitmq-deployment.yaml
+- rabbitmq-service.yaml
+- grafana-deployment.yaml
+- grafana-service.yaml
+configMapGenerator:
+- name: media-local-config
+  literals:
+  - SERVER_PORT=8080
+  - SERVER_SHUTDOWN=graceful
+  - SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE=20s
+  - DATABASE_URL=jdbc:postgresql://postgres:5432/framoryx
+  - DATABASE_POOL_MAX_SIZE=5
+  - DATABASE_POOL_MIN_IDLE=1
+  - RABBIT_MQ_HOST=rabbitmq
+  - RABBIT_MQ_PORT=5672
+  - RABBIT_MQ_VIRTUAL_HOST=/
+  - OUTBOX_RELAY_ENABLED=false
+  - OTEL_EXPORTER_OTLP_ENDPOINT=http://grafana:4318
+  - OTEL_METRIC_EXPORT_INTERVAL=5000
+  - OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=local-kind
+  - OTEL_LOGS_EXPORTER=none
+  - MANAGEMENT_TRACING_SAMPLING_PROBABILITY=1.0
+  - MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED=true
+  - MANAGEMENT_ENDPOINT_HEALTH_GROUP_LIVENESS_INCLUDE=livenessState
+  - MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE=readinessState,db,rabbit
+  - JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=70.0 -Djava.io.tmpdir=/tmp
