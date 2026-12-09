@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: srv-media
+  labels:
+    app.kubernetes.io/name: srv-media
+    app.kubernetes.io/part-of: framoryx
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: srv-media
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http

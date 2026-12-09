@@ -180,6 +180,10 @@ O log usa a API fluente SLF4J com `event=http.request.failed`, `http.status_code
 
 O advice cobre exceções resolvidas pelo Spring MVC; erros em filtros/antes do dispatcher e falhas após resposta comprometida pertencem às suas fronteiras. Configurações de autenticação, persistência e políticas de resiliência permanecem fora desta implementação.
 
+## Kubernetes local
+
+`deploy/kind` e `deploy/k8s/local` descrevem um ambiente kind de laboratório com o serviço, PostgreSQL, RabbitMQ e Grafana LGTM no namespace `framoryx-media`, usando cluster e kubeconfig dedicados, Secret criado manualmente e dados efêmeros. O `Dockerfile` empacota o JAR gerado por `bootJar`. Nesta etapa foram feitas apenas validações estáticas; build, cluster e rollouts não foram executados. Veja o [guia de Kubernetes local](docs/kubernetes-local.md).
+
 ## Verificação
 
 Com Java 25 configurado, execute `./gradlew test` e `./gradlew check bootJar`.
