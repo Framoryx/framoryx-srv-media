@@ -19,8 +19,8 @@ class DatabaseExecutor(
     private val transactions = TransactionTemplate(manager)
     private val reads = TransactionTemplate(manager).apply { isReadOnly = true }
 
-    fun <T> execute(operation: String, successLevel: Level = Level.INFO, action: () -> T): T =
-        integrations.execute("postgresql", operation, successLevel = successLevel) {
+    fun <T> execute(operation: String, successLevel: Level = Level.INFO, context: Map<String, String> = emptyMap(), action: () -> T): T =
+        integrations.execute("postgresql", operation, context, successLevel) {
             try {
                 action()
             } catch (failure: DuplicateKeyException) {
@@ -34,10 +34,10 @@ class DatabaseExecutor(
             }
         }
 
-    fun <T> transaction(operation: String, successLevel: Level = Level.INFO, action: () -> T): T? =
-        execute(operation, successLevel) { transactions.execute { action() } }
+    fun <T> transaction(operation: String, successLevel: Level = Level.INFO, context: Map<String, String> = emptyMap(), action: () -> T): T? =
+        execute(operation, successLevel, context) { transactions.execute { action() } }
 
-    fun <T> read(operation: String, action: () -> T): T? = execute(operation) {
+    fun <T> read(operation: String, context: Map<String, String> = emptyMap(), action: () -> T): T? = execute(operation, context = context) {
         reads.execute { action() }
     }
 

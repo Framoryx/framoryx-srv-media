@@ -19,7 +19,7 @@ Credenciais usam `RABBIT_MQ_USERNAME` e `RABBIT_MQ_PASSWORD`; os defaults `guest
 
 Publisher confirms correlacionados, publisher returns e publicação mandatory estão habilitados. O publisher aguarda e trata confirms/returns; isso não substitui a gravação durável da intenção de despacho ou a idempotência do consumidor. A observação nativa do template e do listener simples está habilitada, usando o tracing existente; o publisher propaga os três IDs customizados nos headers AMQP e conserva o W3C nativo.
 
-O publisher está disponível por porta de saída, sem endpoint de negócio ou consumidor conectado. Política de ACK/retry e despacho durável seguem no próximo recorte. Os testes comuns verificam binding/defaults/overrides, topologia e auto-configuração sem broker. A tarefa separada de integração abaixo executa os mesmos componentes contra um RabbitMQ real temporário.
+O publisher está disponível por porta de saída, sem endpoint de negócio ou consumidor conectado. O despacho durável por outbox está implementado (veja abaixo); política de ACK de consumo, máximo de tentativas e DLQ continuam pendentes. Os testes comuns verificam binding/defaults/overrides, topologia e auto-configuração sem broker. A tarefa separada de integração abaixo executa os mesmos componentes contra um RabbitMQ real temporário.
 
 ### Publisher de extrações e logs centralizados
 
@@ -29,7 +29,7 @@ A porta `ExtractionDispatcher` recebe `ExtractionDispatch(messageId, jobId)` e �
 
 `SubmitExtraction` verifica a existência do vídeo e registra job, trechos e intenção com contexto durável na mesma transação de escrita. `RelayExtraction` reivindica uma mensagem por vez, publica fora da transação e marca o envio apenas após confirm positivo sem return. Reenvios preservam `messageId`; duplicatas continuam possíveis e exigirão consumidor idempotente. O relay automático fica desabilitado por padrão (`OUTBOX_RELAY_ENABLED=false`).
 
-A [RFC de solicitação e outbox](docs/rfcs/0001-solicitacao-outbox.md) detalha configuração, recuperação, testes e pendências; as [ADRs](docs/adrs/0001-postgresql-metadados.md) registram PostgreSQL, publicação durável e contexto. Não há endpoint público de solicitação ou coordenação de tentativas implementado.
+A [RFC de solicitação e outbox](docs/rfcs/0001-solicitacao-outbox.md) detalha configuração, recuperação, testes e pendências; as [ADRs](docs/adrs/0001-postgresql-metadados.md) registram PostgreSQL, publicação durável e contexto. Não há endpoint público de solicitação ou de coordenação implementado.
 
 ### Teste de integração com RabbitMQ
 
@@ -61,9 +61,24 @@ Isso não troca o contexto Docker padrão. Com Docker Desktop ativo e descoberto
 
 ## Contratos de coordenação e CI
 
-O [contrato serviço–worker](docs/contracts/extraction-coordination.md) e seu [OpenAPI3.1.1](docs/contracts/extraction-coordination.openapi.yaml) formalizam acquire, lookup, renew, complete e fail. A revisão0.1.1-draft mantém os IDs no body, int64 exato e idempotência/fencing, com autenticação e persistência como pré-condições ainda pendentes de implementação.
+O [contrato serviço–worker](docs/contracts/extraction-coordination.md) e seu [OpenAPI3.1.1](docs/contracts/extraction-coordination.openapi.yaml) formalizam acquire, lookup, renew, complete e fail. A revisão 0.1.1-draft mantém os IDs no body, int64 exato e idempotência/fencing. O contrato HTTP continua proposto: autenticação interna e rotas não existem.
 
-A [CI do serviço](docs/ci.md) tem14 jobs separados e descritivos, incluindo testes comuns, integração RabbitMQ, cobertura combinada mínima80%, contratos, build e segurança. Para executar a verificação completa local: `./gradlew qualityCheck bootJar`. A suíte simples continua em `./gradlew test`, sem Docker.
+### Coordenação interna da execução
+
+`AcquireExtraction` e `LookupExtraction` implementam, sem HTTP, a aquisição idempotente de uma tentativa com lease e a consulta sem efeitos. A implementação foi validada localmente. A aquisição bloqueia a linha do job, lê o relógio do banco depois do lock e grava a reserva em `execution_reservations` (migração V3). Repetir a mesma chave com o mesmo executor durante o lease devolve a mesma atribuição sem renovar; chave obsoleta, outro executor, reserva ativa de outra chave e reserva expirada são rejeitados com códigos estáveis. Expirado o lease, nenhuma tentativa nova é criada: recuperação e retry (D8) continuam pendentes. A consulta devolve `NotFound`, `Unassigned`, `Active` com apenas `attemptId` e prazo, ou `Completed` com o resultado aceito.
+
+| Propriedade | Default | Regra |
+|---|---|---|
+| `framoryx.coordination.enabled` | `false` | Liga a auto-configuração, que também exige PostgreSQL |
+| `framoryx.coordination.lease-duration` | Nenhum | Obrigatória quando habilitada; positiva e exata em milissegundos |
+| `framoryx.coordination.archive-bucket` | Nenhum | Obrigatória quando habilitada |
+| `framoryx.coordination.archive-key-prefix` | Vazio | Prefixo técnico da chave `prefixo + attemptId + ".zip"` |
+
+A coordenação fica desligada no runtime atual. A fábrica de destino só monta a referência; não há upload, SDK S3, FFmpeg, consumidor Go ou recuperação automática. `RenewExtraction`, `CompleteExtraction` e `FailExtraction` complementam os casos de uso internos: renovação monotônica, desfecho único por tentativa e conclusão única por job na migração V4. Duplicatas idênticas preservam o instante original; falhas não disparam retry. O aceite interno de metadados ainda não cria disponibilidade do ZIP, notificações ou intenções de publicação de resultado. Veja [RFC 0003](docs/rfcs/0003-ciclo-execucao.md) e [ADR 0005](docs/adrs/0005-desfechos-execucao.md). Observabilidade: spans `coordination.acquire`/`coordination.lookup`, eventos `coordination.completed`/`coordination.failed` e timer `framoryx.app.coordination.operation` com labels `operation` e `outcome`. Veja [RFC 0002](docs/rfcs/0002-aquisicao-consulta.md) e [ADR 0004](docs/adrs/0004-aquisicao-execucao.md).
+
+### CI
+
+A [CI do serviço](docs/ci.md) tem 14 jobs separados e descritivos, incluindo testes comuns, integração RabbitMQ, cobertura combinada mínima80%, contratos, build e segurança. Para executar a verificação completa local: `./gradlew qualityCheck bootJar`. A suíte simples continua em `./gradlew test`, sem Docker.
 
 O relatório JaCoCo não exclui classes de produção e reprova se faltar evidência de uma suíte. Trivy bloqueia HIGH/CRITICAL e Gitleaks verifica o histórico. Sonar externo foi preservado; sua aprovação não é simulada por um job interno.
 
@@ -97,7 +112,7 @@ Referências: [endpoints do Spring Boot](https://docs.spring.io/spring-boot/refe
 
 ## PostgreSQL e métricas do banco
 
-O serviço usa PostgreSQL como único banco principal, com migrações Flyway e adapters SQL separados do domínio. `VideoStore` cadastra o original independentemente; `ExtractionRegistrationStore` grava job, trechos e intenção de despacho na mesma transação, sem publicar no RabbitMQ. Veja [configuração, garantias e testes](docs/database.md).
+O serviço usa PostgreSQL como único banco principal, com migrações Flyway e adapters SQL separados do domínio. `VideoStore` cadastra o original independentemente; `ExtractionRegistrationStore` grava job, trechos e intenção de despacho na mesma transação, sem publicar no RabbitMQ. A migração V3 acrescenta reservas de execução; a V4 grava os desfechos internos com exclusão de conclusão/falha e resultado único por job. Veja [configuração, garantias e testes](docs/database.md).
 
 A conexão usa `DATABASE_URL`, `DATABASE_USERNAME` e `DATABASE_PASSWORD`. O pool Hikari `framoryx-media` expõe métricas nativas `jdbc.connections.*` e `hikaricp.*` em `/actuator/metrics` e `/actuator/prometheus`. Elas cobrem conexões, espera, aquisição, uso e timeouts do pool; não são estatísticas internas completas do servidor nem medição de cada SQL. Não há IDs ou SQL como labels.
 
@@ -109,7 +124,7 @@ Os modelos em `domain` são Kotlin puro e usam somente Kotlin/JDK. Não possuem 
 
 | Package | Conteúdo |
 |---|---|
-| `domain.entity` | Video, ExtractionJob, ExtractionAttempt e ZipArchive |
+| `domain.entity` | Video, ExtractionJob, ExtractionAttempt, ExecutionReservation, ExecutionCompletion, ExecutionFailure e ZipArchive |
 | `domain.valueobject` | ObjectReference, VideoSegment, ExtractionOptions e ExtractionResult |
 | `domain.enums` | ImageFormat e ExtractionMode |
 | `domain.policy` | RetentionPolicy |
@@ -121,6 +136,8 @@ Os modelos em `domain` são Kotlin puro e usam somente Kotlin/JDK. Não possuem 
 | `Video` | Proprietário, referência do original, instante de upload concluído/aceito e retenção |
 | `ExtractionJob` | Solicitação vinculada a vídeo, solicitante, opções e instante da solicitação |
 | `ExtractionAttempt` | Identidade de uma tentativa vinculada ao job |
+| `ExecutionCompletion` / `ExecutionFailure` | Registro interno de resultado ou falha, com instante persistido e sem efeitos físicos no storage |
+| `ExecutionReservation` | Tentativa com chave de aquisição, executor, origem, destino diferente da origem e fim do lease posterior à criação |
 | `ZipArchive` | Metadados do resultado disponível, com proprietário derivado do solicitante e retenção própria |
 
 `ObjectReference` preserva bucket, chave e versão opcional sem normalizar o conteúdo. `VideoSegment` representa `[start, end)`. `ExtractionOptions` exige ao menos um trecho, ordem cronológica e ausência de sobreposição; trechos adjacentes são válidos. Sampling exige intervalo positivo explícito e all frames usa intervalo zero. Formato é obrigatoriamente PNG ou JPEG, sem default de formato. A coleção de trechos é copiada e não pode ser modificada após a criação.
@@ -129,7 +146,7 @@ Os modelos em `domain` são Kotlin puro e usam somente Kotlin/JDK. Não possuem 
 
 A retenção automática confirmada é de 7 dias por padrão para vídeo (24h a 30 dias), a partir do upload concluído e aceito, e 15 dias para ZIP (24h a 60 dias), a partir da disponibilidade. Criar outro ZIP não renova a validade do vídeo. Os modelos podem representar histórico; esses campos não executam exclusão física, autorização ou bloqueio de acesso.
 
-Este incremento é a base de metadados, sem máquina de estados de processamento. A coordenação de tentativas vigentes, idempotência, lease, concorrência e unicidade durável do ZIP oficial por job serão implementadas no recorte de coordenação/persistência. Construir um `ZipArchive` não confirma processamento no worker nem grava estado. Compartilhamento, notificações, expiração manual e mapeamento JPA não foram incluídos. O cadastro SQL de vídeo/job está disponível nos adapters de persistência. O domínio não depende do PostgreSQL nem cria novas regras de produto pendentes.
+O domínio não tem máquina de estados de processamento. Aquisição idempotente, lease e concorrência de tentativas estão na coordenação interna validada localmente; renovação e desfechos únicos estão implementados internamente pela [RFC 0003](docs/rfcs/0003-ciclo-execucao.md). Evidência física, disponibilidade para download e efeitos de publicação do ZIP continuam pendentes. Construir um `ZipArchive` não confirma processamento no worker nem grava estado. Compartilhamento, notificações, expiração manual e mapeamento JPA não foram incluídos. O cadastro SQL de vídeo/job está disponível nos adapters de persistência. O domínio não depende do PostgreSQL nem cria novas regras de produto pendentes.
 
 Falhas de invariantes usam `DomainValidationException`, sem status HTTP; o adapter de entrada será responsável pela tradução quando os casos de uso forem conectados. Testes do domínio ficam em `src/test/kotlin/.../domain`, separados das implementações, e não precisam de Spring ou banco.
 
