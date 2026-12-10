@@ -227,7 +227,7 @@ class PostgresOutboxIntegrationTest {
                 statement.execute("INSERT INTO $schema.extraction_dispatch_intents VALUES ('message', 'job', 0, 0)")
             }
         }
-        assertEquals(1, configuration.target("latest").load().migrate().migrationsExecuted)
+        assertEquals(3, configuration.target("latest").load().migrate().migrationsExecuted)
         independent { connection ->
             connection.createStatement().use { statement ->
                 statement.executeQuery("SELECT count(*) FROM $schema.extraction_dispatch_intents WHERE message_id = 'message' AND context_version IS NULL AND correlation_id IS NULL AND published_at IS NULL").use {
