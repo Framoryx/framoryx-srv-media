@@ -5,16 +5,18 @@ info:
   description: >-
     Proposta revisável do provedor Spring (framoryx-srv-media) para as cinco operações internas de coordenação
     entre serviço de mídia e worker de extração. Campos e representações partem da proposta
-    0.1.0-draft do worker; esta revisão esclarece os cabeçalhos locais e remove conflito de tentativa da consulta sem efeitos. Não há endpoint, controller,
-    persistência ou adapter implementado neste serviço; o documento não publica servidor nem configuração de deploy.
-    Autenticação e autorização são pré-condições obrigatórias para expor as rotas, mas o mecanismo permanece
-    pendente; a ausência de securitySchemes não autoriza acesso anônimo. Verificar identidade e autorização antes de
-    consultar ou divulgar estado, inclusive em respostas idempotentes. IDs permanecem opacos e inteiros devem ser
+    0.1.0-draft do worker; esta revisão esclarece os cabeçalhos locais, remove conflito de tentativa da consulta sem efeitos
+    e registra a proteção por TLS mútuo. Acquire, lookup e renew podem ser expostos por configuração opt-in
+    (framoryx.coordination.http.enabled), somente com certificado de cliente obrigatório; o executorId vem da única
+    URI SAN do certificado e precisa constar na lista explícita de executores configurada pelo operador. Complete e fail
+    continuam apenas internos até fechar os efeitos duráveis de disponibilidade e publicação. Identidade, autorização
+    e lista de executores são verificadas antes de consultar ou divulgar estado, inclusive em respostas idempotentes.
+    O documento não publica servidor nem configuração de deploy. IDs permanecem opacos e inteiros devem ser
     decodificados exatamente em int64/Long. Cabeçalhos de rastreabilidade descrevem o comportamento atual do filtro
     HTTP deste serviço; diferenças com o worker estão documentadas em extraction-coordination.md.
 x-contract-status: draft
-x-authentication-status: required-mechanism-pending
-x-implementation-status: not-implemented
+x-authentication-status: mutual-tls
+x-implementation-status: partial-opt-in
 tags:
 - name: coordination
   description: Operações internas; o serviço é autoridade de estado, tentativa e relógio. O worker não escreve no banco.
@@ -22,6 +24,8 @@ paths:
   /internal/v1/extraction-coordination/acquire:
     post:
       operationId: acquireExtractionAttempt
+      security:
+      - workerCertificate: []
       tags:
       - coordination
       summary: Adquirir tentativa
@@ -88,6 +92,8 @@ paths:
   /internal/v1/extraction-coordination/lookup:
     post:
       operationId: lookupExtractionExecution
+      security:
+      - workerCertificate: []
       tags:
       - coordination
       summary: Consultar estado sem executar
@@ -150,6 +156,8 @@ paths:
   /internal/v1/extraction-coordination/renew:
     post:
       operationId: renewExtractionAttempt
+      security:
+      - workerCertificate: []
       tags:
       - coordination
       summary: Renovar autorização vigente
@@ -210,6 +218,9 @@ paths:
   /internal/v1/extraction-coordination/complete:
     post:
       operationId: completeExtractionAttempt
+      security:
+      - workerCertificate: []
+      x-implementation-status: internal-only
       tags:
       - coordination
       summary: Confirmar resultado duravelmente
@@ -273,6 +284,9 @@ paths:
   /internal/v1/extraction-coordination/fail:
     post:
       operationId: reportExtractionFailure
+      security:
+      - workerCertificate: []
+      x-implementation-status: internal-only
       tags:
       - coordination
       summary: Registrar falha da tentativa
@@ -333,6 +347,13 @@ paths:
         '503':
           $ref: '#/components/responses/Error503'
 components:
+  securitySchemes:
+    workerCertificate:
+      type: mutualTLS
+      description: >-
+        Certificado X.509 do executor emitido pela CA configurada pelo operador. O executorId é a única URI SAN do
+        certificado folha e precisa constar em framoryx.coordination.http.executors; ausência de certificado ou CA
+        diferente falham no handshake, URI ausente, múltipla ou fora da lista resulta em 403 forbidden.
   schemas:
     Identifier:
       type: string
