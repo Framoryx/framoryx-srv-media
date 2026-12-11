@@ -29,7 +29,7 @@ A porta `ExtractionDispatcher` recebe `ExtractionDispatch(messageId, jobId)` e �
 
 `SubmitExtraction` verifica a existência do vídeo e registra job, trechos e intenção com contexto durável na mesma transação de escrita. `RelayExtraction` reivindica uma mensagem por vez, publica fora da transação e marca o envio apenas após confirm positivo sem return. Reenvios preservam `messageId`; duplicatas continuam possíveis e exigirão consumidor idempotente. O relay automático fica desabilitado por padrão (`OUTBOX_RELAY_ENABLED=false`).
 
-A [RFC de solicitação e outbox](docs/rfcs/0001-solicitacao-outbox.md) detalha configuração, recuperação, testes e pendências; as [ADRs](docs/adrs/0001-postgresql-metadados.md) registram PostgreSQL, publicação durável e contexto. Não há endpoint público de solicitação ou de coordenação implementado.
+A [RFC de solicitação e outbox](docs/rfcs/0001-solicitacao-outbox.md) detalha configuração, recuperação, testes e pendências; as [ADRs](docs/adrs/0001-postgresql-metadados.md) registram PostgreSQL, publicação durável e contexto. Não há endpoint público de solicitação; a coordenação só tem rotas internas opt-in protegidas por TLS mútuo.
 
 ### Teste de integração com RabbitMQ
 
@@ -61,7 +61,7 @@ Isso não troca o contexto Docker padrão. Com Docker Desktop ativo e descoberto
 
 ## Contratos de coordenação e CI
 
-O [contrato serviço–worker](docs/contracts/extraction-coordination.md) e seu [OpenAPI3.1.1](docs/contracts/extraction-coordination.openapi.yaml) formalizam acquire, lookup, renew, complete e fail. A revisão 0.1.1-draft mantém os IDs no body, int64 exato e idempotência/fencing. O contrato HTTP continua proposto: autenticação interna e rotas não existem.
+O [contrato serviço–worker](docs/contracts/extraction-coordination.md) e seu [OpenAPI3.1.1](docs/contracts/extraction-coordination.openapi.yaml) formalizam acquire, lookup, renew, complete e fail. A revisão 0.1.1-draft mantém os IDs no body, int64 exato e idempotência/fencing. O contrato continua em proposta; acquire, lookup e renew podem ser expostos com TLS mútuo, complete e fail seguem internos.
 
 ### Coordenação interna da execução
 
@@ -73,8 +73,39 @@ O [contrato serviço–worker](docs/contracts/extraction-coordination.md) e seu 
 | `framoryx.coordination.lease-duration` | Nenhum | Obrigatória quando habilitada; positiva e exata em milissegundos |
 | `framoryx.coordination.archive-bucket` | Nenhum | Obrigatória quando habilitada |
 | `framoryx.coordination.archive-key-prefix` | Vazio | Prefixo técnico da chave `prefixo + attemptId + ".zip"` |
+| `framoryx.coordination.http.enabled` | `false` | Registra `POST /internal/v1/extraction-coordination/{acquire,lookup,renew}`; exige coordenação habilitada |
+| `framoryx.coordination.http.executors` | Nenhum | Obrigatória quando a exposição está ligada; URIs SAN absolutas e distintas dos executores autorizados |
 
 A coordenação fica desligada no runtime atual. A fábrica de destino só monta a referência; não há upload, SDK S3, FFmpeg, consumidor Go ou recuperação automática. `RenewExtraction`, `CompleteExtraction` e `FailExtraction` complementam os casos de uso internos: renovação monotônica, desfecho único por tentativa e conclusão única por job na migração V4. Duplicatas idênticas preservam o instante original; falhas não disparam retry. O aceite interno de metadados ainda não cria disponibilidade do ZIP, notificações ou intenções de publicação de resultado. Veja [RFC 0003](docs/rfcs/0003-ciclo-execucao.md) e [ADR 0005](docs/adrs/0005-desfechos-execucao.md). Observabilidade: spans `coordination.acquire`/`coordination.lookup`, eventos `coordination.completed`/`coordination.failed` e timer `framoryx.app.coordination.operation` com labels `operation` e `outcome`. Veja [RFC 0002](docs/rfcs/0002-aquisicao-consulta.md) e [ADR 0004](docs/adrs/0004-aquisicao-execucao.md).
+
+#### Exposição HTTP com TLS mútuo
+
+Com `framoryx.coordination.http.enabled=true`, a aplicação só sobe se `server.ssl` tiver identidade do servidor (`server.ssl.bundle`, `key-store` ou `certificate`) e `server.ssl.client-auth=need`. O `executorId` é a única URI SAN do certificado do cliente e precisa constar na lista de executores; caso contrário a resposta é `403 forbidden`. Sem certificado ou com CA não confiável, o handshake falha. CA, certificados e lista são fornecidos pelo operador; o TLS mútuo vale para todo o listener, inclusive Actuator. Exemplo com bundle SSL:
+
+```yaml
+server:
+  ssl:
+    bundle: coordination
+    client-auth: need
+spring:
+  ssl:
+    bundle:
+      pem:
+        coordination:
+          keystore:
+            certificate: file:/etc/framoryx/tls/server.crt
+            private-key: file:/etc/framoryx/tls/server.key
+          truststore:
+            certificate: file:/etc/framoryx/tls/worker-ca.crt
+framoryx:
+  coordination:
+    http:
+      enabled: true
+      executors:
+        - spiffe://exemplo.interno/worker/extract
+```
+
+Os caminhos e a URI acima são ilustrativos. Detalhes no [ADR 0006](docs/adrs/0006-coordenacao-mtls.md) e no [contrato](docs/contracts/extraction-coordination.md#exposição-http-com-tls-mútuo).
 
 ### CI
 
