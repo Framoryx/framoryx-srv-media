@@ -1,0 +1,20 @@
+name: Configuração de implantação
+on:
+  pull_request:
+    paths:
+      - deploy/config.yaml
+      - .github/workflows/deployment-config.yml
+  push:
+    branches: [main, develop]
+    paths:
+      - deploy/config.yaml
+      - .github/workflows/deployment-config.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    name: Validar configuração com o chart compartilhado
+    uses: Framoryx/framoryx-platform/.github/workflows/validate-config.yml@37f7bedc664484807d69000d7860c384adb45566
+    with:
+      platform-ref: 37f7bedc664484807d69000d7860c384adb45566

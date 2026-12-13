@@ -1,0 +1,65 @@
+template:
+  version: 0.1.0
+deployment:
+  enabled: false
+  cluster: hml-1
+  namespace: framoryx-hml
+application:
+  name: framoryx-srv-media
+image:
+  repository: 000000000000.dkr.ecr.us-east-1.amazonaws.com/framoryx-srv-media
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+replicaCount: 1
+service:
+  enabled: true
+  port: 8080
+configMap:
+  enabled: true
+  data:
+    SPRING_PROFILES_ACTIVE: hml
+    OUTBOX_RELAY_ENABLED: "false"
+    FRAMORYX_COORDINATION_ENABLED: "false"
+    FRAMORYX_COORDINATION_HTTP_ENABLED: "false"
+route:
+  enabled: false
+resources:
+  requests:
+    cpu: 200m
+    memory: 384Mi
+  limits:
+    cpu: "1"
+    memory: 768Mi
+probes:
+  startup:
+    httpGet:
+      path: /actuator/health/liveness
+      port: 8080
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 60
+  readiness:
+    httpGet:
+      path: /actuator/health/readiness
+      port: 8080
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+  liveness:
+    httpGet:
+      path: /actuator/health/liveness
+      port: 8080
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+hpa:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 2
+  targetCPUUtilizationPercentage: 70
+serviceAccount:
+  create: true
+  name: ""
+secretRefs:
+  - name: media-runtime
+secretMounts: []
+terminationGracePeriodSeconds: 30
