@@ -239,3 +239,7 @@ Com Java 25 configurado, execute `./gradlew test` e `./gradlew check bootJar`.
 Os testes de observabilidade exercitam o filtro, sucesso/erro, concorrência, redispatch, executor Spring, thread pool bulkhead, cliente HTTP real local, W3C, spans filhos e JSON real do Logback. Exportadores OTLP ficam desabilitados nos testes. O bootstrap de teste exclui a auto-configuração JDBC para não exigir um banco nesta etapa; a configuração de produção do DataSource vem de `configs/database.yaml` e do ambiente; a suíte PostgreSQL habilita seu banco temporário explicitamente.
 
 Referências: [tracing no Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/tracing.html) e [MDC no Logback](https://logback.qos.ch/manual/mdc.html).
+
+## Preparação de homologação
+
+A CI valida PRs e pushes para `develop` e `main`. A prontidão do serviço e as definições de infraestrutura pendentes estão em [homologação](docs/homologacao.md).
