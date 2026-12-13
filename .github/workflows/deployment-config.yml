@@ -1,7 +1,6 @@
 name: Configuração de implantação
 on:
   pull_request:
-    branches: [main, develop]
     paths:
       - deploy/config.yaml
       - .github/workflows/deployment-config.yml
