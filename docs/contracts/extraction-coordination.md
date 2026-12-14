@@ -1,6 +1,6 @@
 # Contrato de coordenação de extrações — provedor Spring
 
-Estado: contrato HTTP em proposta revisável, versão `0.1.1-draft`, 30/11/2026; rotas e schema inalterados. Aquisição e consulta existem como casos de uso internos validados localmente, desligados por padrão e sem rota ([RFC 0002](../rfcs/0002-aquisicao-consulta.md), [ADR 0004](../adrs/0004-aquisicao-execucao.md)); veja [Implementação interna](#implementação-interna-de-aquisição-e-consulta). Este documento formaliza, na contraparte Spring, a proposta de coordenação elaborada no repositório do worker. Renovação, conclusão e falha também existem como casos de uso internos ([RFC 0003](../rfcs/0003-ciclo-execucao.md)), sem endpoints ou adapter HTTP. O aceite de metadados não implementa ainda os efeitos de disponibilidade e publicação exigidos pelo contrato completo. Cadastro, outbox e reservas de execução estão descritos em [persistência PostgreSQL](../database.md). A [especificação OpenAPI 3.1.1](extraction-coordination.openapi.yaml) descreve a representação; este documento descreve garantias transacionais, de concorrência e de idempotência que um schema não demonstra, além do estado de implementação e das decisões pendentes.
+Estado: contrato HTTP em proposta revisável, versão `0.1.1-draft`, 30/11/2026; rotas e schema inalterados. Aquisição e consulta existem como casos de uso internos validados localmente, desligados por padrão e sem rota ([RFC 0002](../rfcs/0002-aquisicao-consulta.md), [ADR 0004](../adrs/0004-aquisicao-execucao.md)); veja [Implementação interna](#implementação-interna-de-aquisição-e-consulta). Este documento formaliza, na contraparte Spring, a proposta de coordenação elaborada no repositório do worker. Renovação, conclusão e falha também existem como casos de uso internos ([RFC 0003](../rfcs/0003-ciclo-execucao.md)). Acquire, lookup e renew podem ser expostos por HTTP com TLS mútuo, em configuração opt-in ([ADR 0006](../adrs/0006-coordenacao-mtls.md)); complete e fail continuam sem rota. O aceite de metadados não implementa ainda os efeitos de disponibilidade e publicação exigidos pelo contrato completo. Cadastro, outbox e reservas de execução estão descritos em [persistência PostgreSQL](../database.md). A [especificação OpenAPI 3.1.1](extraction-coordination.openapi.yaml) descreve a representação; este documento descreve garantias transacionais, de concorrência e de idempotência que um schema não demonstra, além do estado de implementação e das decisões pendentes.
 
 A base é a proposta `0.1.0-draft` do worker (`docs/contracts/extraction-coordination.*` e RFC 0001 em `docs/rfcs/0001-extraction-execution.md` do repositório `Framoryx/framoryx-worker-extract`), também em revisão. Operações, rotas e campos foram preservados. Esta revisão descreve os cabeçalhos atuais do serviço, remove `x-request-id` do contrato de entrada e deixa o requestId local na resposta. A consulta sem efeitos não retorna conflito de tentativa (`409`); seus estados são resumidos na resposta 200. Estas clarificações diferenciam a revisão do draft de origem. Veja [Rastreabilidade](#rastreabilidade).
 
@@ -15,9 +15,9 @@ O serviço de mídia é a fonte de verdade de metadados, jobs, tentativas, resul
 | Papel | Orquestrar processamento e manipular bytes por portas | Autoridade de vídeos, jobs, tentativas, resultados e ZIPs |
 | Persistência de negócio | Sem escrita no banco do serviço | PostgreSQL/Flyway para cadastro de vídeo, job/trechos, intenção de despacho (V1/V2) e reservas de execução com lease (V3, validada localmente); V4 registra resultado único por job e falha por tentativa; renovação interna disponível, sem disponibilidade física ou efeitos de publicação |
 | Mensageria | Consumidor ainda não implementado | Publisher AMQP e relay da outbox implementados ([contrato v1](extraction-requested-v1.md), [ADR 0002](../adrs/0002-publicacao-outbox.md)); relay automático desabilitado por padrão |
-| Coordenação | Futuro cliente HTTP das cinco operações | Cinco casos de uso internos (acquire, lookup, renew, complete e fail), desligados por padrão; nenhum controller, rota ou cliente HTTP |
+| Coordenação | Cliente HTTP das cinco operações e cliente mTLS, ainda não ligados ao runtime | Cinco casos de uso internos, desligados por padrão; rotas HTTP opt-in somente para acquire, lookup e renew |
 | Domínio | Modos, trechos e resultado validados | `ExtractionJob`, `ExtractionAttempt`, `ExecutionReservation`, `ExtractionResult`, `ZipArchive` e objetos de valor; com registros internos `ExecutionCompletion` e `ExecutionFailure` |
-| Autenticação interna | Pendente | Pendente; nenhum mecanismo escolhido |
+| Autenticação interna | Cliente mTLS com CA do serviço e certificado do worker | TLS mútuo obrigatório; `executorId` = única URI SAN do certificado, autorizada por lista explícita |
 
 Nada neste documento declara integração ponta a ponta com o worker Go. A correspondência é de contrato; compatibilidade real exige testes contra as duas implementações.
 
@@ -43,13 +43,28 @@ A configuração `framoryx.coordination.enabled` é `false` por padrão. Habilit
 
 `RenewExtraction`, `CompleteExtraction` e `FailExtraction` usam a mesma transação bloqueada, com identidade operacional, fencing e lease pelo relógio PostgreSQL. Conclusão/falha idênticas já registradas são reconhecidas após vencimento, sem alterar instante; conteúdo diferente recebe conflito. Renovação não reativa tentativa encerrada. A V4 impõe um desfecho por tentativa e uma conclusão por job. Detalhes e limites no [ADR 0005](../adrs/0005-desfechos-execucao.md).
 
-O registro de conclusão é somente aceite interno de metadados. Não cria `ZipArchive`, disponibilidade de download, notificações ou intenções de publicação de resultado, nem verifica existência dos bytes. Portanto ainda não satisfaz sozinho o contrato HTTP de conclusão abaixo. Não há controller, autenticação de serviço ou ligação ponta a ponta com o worker.
+O registro de conclusão é somente aceite interno de metadados. Não cria `ZipArchive`, disponibilidade de download, notificações ou intenções de publicação de resultado, nem verifica existência dos bytes. Portanto ainda não satisfaz sozinho o contrato HTTP de conclusão abaixo e não tem rota.
+
+## Exposição HTTP com TLS mútuo
+
+Decisão registrada no [ADR 0006](../adrs/0006-coordenacao-mtls.md). Com `framoryx.coordination.http.enabled=true`, o serviço registra `POST` para `acquire`, `lookup` e `renew`. `complete` e `fail` respondem `404` até que os efeitos duráveis de disponibilidade e publicação estejam fechados.
+
+| Etapa | Comportamento |
+| --- | --- |
+| Inicialização | Exige casos de uso de coordenação (PostgreSQL), lista `framoryx.coordination.http.executors` não vazia de URIs absolutas e distintas, e `server.ssl` com identidade do servidor e `client-auth=need`; caso contrário a aplicação não sobe |
+| Handshake | Sem certificado de cliente ou com certificado de CA não confiável, a conexão falha antes de qualquer resposta HTTP |
+| Identidade | `executorId` é a única URI SAN do certificado folha. Nenhum header, body ou ID de rastreabilidade participa |
+| Autorização | URI ausente, múltipla ou fora da lista resulta em `403 forbidden`, antes de ler o body ou consultar estado |
+| Body | Exige `Content-Type: application/json` e no máximo 64 KiB; fora disso, `400 invalid_request` |
+| Resposta | Mesmos `Problem`, códigos e representações das operações internas, com `Cache-Control: no-store` |
+
+O operador fornece CA, certificado do servidor e lista de executores; nenhum certificado, domínio ou URI é fixado no código. O TLS mútuo vale para todo o listener HTTP do serviço; separar portas para APIs públicas ou Actuator continua pendente. A prova é local: handshake real com certificados efêmeros no teste `CoordinationMutualTlsTest`. Não há teste ponta a ponta com o cliente Go.
 
 ## Pré-condição de proteção
 
-Antes de expor qualquer rota, precisam ser definidos identidade do chamador, autorização por operação, transporte e proteção das referências de armazenamento. Este contrato não escolhe mecanismo nem cria permissões novas. A ausência de `securitySchemes` no OpenAPI não aprova acesso anônimo; `x-authentication-status: required-mechanism-pending` registra essa pendência.
+O transporte e a identidade do chamador usam TLS mútuo (`securitySchemes.workerCertificate`, tipo `mutualTLS`). A autorização é uma lista explícita de executores, igual para as três operações expostas; permissões por operação não foram definidas. Proteção das referências de armazenamento continua pendente.
 
-Toda chamada deve ter identidade e autorização verificadas antes de consultar ou divulgar estado, inclusive em respostas idempotentes. Reconhecer um aceite antes de checar o lease não dispensa essa proteção. Enquanto a política não for aprovada, o contrato permanece em estado de proposta e as rotas não devem ser registradas.
+Toda chamada deve ter identidade e autorização verificadas antes de consultar ou divulgar estado, inclusive em respostas idempotentes. Reconhecer um aceite antes de checar o lease não dispensa essa proteção. `complete` e `fail` não devem ser registrados até fechar os efeitos duráveis.
 
 ## Operações
 
@@ -198,10 +213,9 @@ Os cenários de aquisição e consulta sem HTTP foram verificados localmente con
 
 ## Decisões pendentes
 
-- Mecanismo de identidade interna, autorização por operação e transporte.
+- Autorização por operação além da lista de executores, rotação/revogação de certificados e separação de listeners.
 - Integração dos efeitos de disponibilidade e publicação com os desfechos internos; serialização pelo job e unicidade da V4 definidas no [ADR 0005](../adrs/0005-desfechos-execucao.md).
 - Duração de lease por ambiente, cadência de renovação, timeouts, retries, limites de ACK e retenção de reservas e chaves de aquisição.
-- Derivação de `executorId` a partir do chamador autenticado no adapter HTTP.
 - Classificação de falhas, política de recuperação e nova tentativa (D8).
 - Momento do ACK de consumo (D7); geração e recuperação da `acquisitionKey` no futuro consumidor.
 - Formato aceito de IDs de rastreabilidade e conjunto de espaços para identificadores entre Go e Kotlin.
