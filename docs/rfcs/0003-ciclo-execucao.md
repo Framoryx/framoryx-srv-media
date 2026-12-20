@@ -3,6 +3,7 @@
 - Estado: implementação interna com testes comuns aprovados; validação PostgreSQL, transporte e autenticação pendentes.
 - Data: 09/12/2026.
 - Decisão: [ADR 0005](../adrs/0005-desfechos-execucao.md).
+- Continuação: [RFC 0004](0004-recuperacao-desfechos-http.md) descreve recuperação opt-in, falha durável em acquire/lookup e rotas de desfecho. As menções abaixo à ausência de retry e de rota refletem o estado de 09/12/2026.
 - Base: [aquisição e consulta](0002-aquisicao-consulta.md), [contrato HTTP](../contracts/extraction-coordination.md).
 
 ## Entrega
