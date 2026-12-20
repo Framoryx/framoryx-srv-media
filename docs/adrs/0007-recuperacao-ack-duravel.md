@@ -1,6 +1,6 @@
 # ADR 0007 — Recuperação após lease expirado e ACK somente após desfecho durável
 
-- Estado: aceita (D7 e D8 confirmados em 20/12/2026). Implementação no serviço com testes comuns aprovados localmente; testes PostgreSQL reais da recuperação aprovados localmente; integração com o consumidor do worker e prova ponta a ponta pendentes.
+- Estado: aceita (D7 e D8 confirmados em 20/12/2026). Implementação no serviço com testes comuns aprovados localmente; testes PostgreSQL reais da recuperação aprovados localmente; prova local com consumidor Go, outbox, RabbitMQ, mTLS e ZIP real aprovada. A CI desta revisão é verificada separadamente.
 - Data: 20/12/2026.
 - Complementa: [ADR 0004](0004-aquisicao-execucao.md), [ADR 0005](0005-desfechos-execucao.md), [ADR 0006](0006-coordenacao-mtls.md), [RFC 0004](../rfcs/0004-recuperacao-desfechos-http.md).
 

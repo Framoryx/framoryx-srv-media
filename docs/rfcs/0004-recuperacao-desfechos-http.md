@@ -1,6 +1,6 @@
 # RFC 0004 — Recuperação de execução, falha durável e rotas de desfecho
 
-- Estado: implementada no serviço, desligada por padrão; testes comuns aprovados localmente. Testes PostgreSQL reais aprovados localmente. Sem prova ponta a ponta com o worker.
+- Estado: implementada no serviço, desligada por padrão; testes comuns aprovados localmente. Testes PostgreSQL reais aprovados localmente. Prova local com worker Go, outbox, RabbitMQ, mTLS e ZIP real aprovada; CI separada.
 - Data: 20/12/2026.
 - Decisão: [ADR 0007](../adrs/0007-recuperacao-ack-duravel.md).
 - Base: [RFC 0002](0002-aquisicao-consulta.md), [RFC 0003](0003-ciclo-execucao.md), [contrato](../contracts/extraction-coordination.md), [OpenAPI](../contracts/extraction-coordination.openapi.yaml).
@@ -53,4 +53,4 @@ A mensagem permanece sem ACK enquanto não houver desfecho durável. O worker ev
 
 - Testes comuns: recuperação, esgotamento, falha terminal, precedência de conclusão, propriedades e rotas mTLS de desfecho, executados com sucesso localmente pela coordenação.
 - Testes PostgreSQL reais (`ExecutionRecoveryIntegrationTest`): retomada após expiração, concorrência com uma única nova reserva, chave antiga obsoleta e vinculada ao executor, destinos únicos, ausência de recuperação antes da expiração, esgotamento idempotente, falha explícita não recuperada, precedência de conclusão, rollback e rejeição do worker antigo. Aprovados localmente, incluindo concorrência, esgotamento e rollback.
-- Validação cruzada com o cliente do worker e prova ponta a ponta: pendentes.
+- Prova local integrada com o worker Go aprovada: publicação real da outbox, aquisição/conclusão por mTLS, ZIP recuperado e validado, duplicata sem nova tentativa, quarentena, expiração real, recuperação e esgotamento. O laboratório encerrou processos e containers próprios e removeu a PKI temporária. Os jobs são fixtures técnicas; não representa API pública de upload/download ou execução do fluxo coordenado no Kubernetes.
