@@ -58,7 +58,7 @@ class CoordinationMutualTlsTest {
     }
 
     @Test
-    fun `completion and failure stay internal`() {
+    fun `completion and failure stay unexposed without the separate outcomes flag`() {
         assertEquals(404, call("client", "complete", "ExtractionResultExample").statusCode())
         assertEquals(404, call("client", "fail", "FailureRequestExample").statusCode())
     }

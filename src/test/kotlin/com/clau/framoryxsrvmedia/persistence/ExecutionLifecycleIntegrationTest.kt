@@ -176,10 +176,10 @@ class ExecutionLifecycleIntegrationTest {
         assertEquals(failed, fail(request))
         assertEquals(rejected(CoordinationRejection.FAILURE_CONFLICT), fail(request.copy(report = request.report.copy(message = "Outra falha"))))
         assertEquals(failed.failure, store().snapshot(assigned.job.id)!!.failure)
-        assertEquals(LookupOutcome.Unassigned, LookupExtraction(store(), observer).lookup(assigned.job.id))
+        assertEquals(LookupOutcome.Failed(failed.failure), LookupExtraction(store(), observer).lookup(assigned.job.id))
         assertEquals(rejected(CoordinationRejection.ATTEMPT_OBSOLETE), RenewExtraction(store(), observer, lease).renew(identity(assigned)))
         assertEquals(rejected(CoordinationRejection.ATTEMPT_OBSOLETE), complete(CompletionRequest(result(assigned), "executor")))
-        assertIs<AcquisitionOutcome.Rejected>(acquire(assigned.job))
+        assertEquals(AcquisitionOutcome.Failed(failed.failure), acquire(assigned.job))
         assertEquals(1L, outcomeCount())
     }
 

@@ -7,8 +7,10 @@ import java.net.URI
 data class CoordinationHttpProperties(
     val enabled: Boolean = false,
     val executors: List<String> = emptyList(),
+    val outcomesEnabled: Boolean = false,
 ) {
     init {
+        require(!outcomesEnabled || enabled) { "As rotas de desfecho exigem a coordenação HTTP habilitada." }
         if (enabled) {
             require(executors.isNotEmpty()) { "Os executores autorizados devem ser configurados explicitamente." }
             require(executors.all(::isExecutorUri)) { "Cada executor autorizado deve ser uma URI absoluta sem espaços." }

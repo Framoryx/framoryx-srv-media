@@ -12,8 +12,9 @@ class LookupExtraction(private val store: ExecutionCoordinationStore, private va
         return observer.observe(CoordinationOperation.LOOKUP, jobId) {
             val snapshot = store.snapshot(jobId) ?: return@observe LookupOutcome.NotFound
             snapshot.completion?.let { return@observe LookupOutcome.Completed(it) }
+            snapshot.failure?.let { return@observe LookupOutcome.Failed(it) }
             val reservation = snapshot.reservation
-            if (reservation == null || snapshot.failure != null || !reservation.isActiveAt(snapshot.observedAt)) LookupOutcome.Unassigned
+            if (reservation == null || !reservation.isActiveAt(snapshot.observedAt)) LookupOutcome.Unassigned
             else LookupOutcome.Active(reservation.attempt.id, reservation.leaseExpiresAt)
         }
     }
