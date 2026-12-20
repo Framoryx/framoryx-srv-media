@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: Coordenação interna de extrações Framoryx
-  version: 0.1.1-draft
+  version: 0.2.0-draft
   description: >-
     Proposta revisável do provedor Spring (framoryx-srv-media) para as cinco operações internas de coordenação
     entre serviço de mídia e worker de extração. Campos e representações partem da proposta
@@ -9,7 +9,9 @@ info:
     e registra a proteção por TLS mútuo. Acquire, lookup e renew podem ser expostos por configuração opt-in
     (framoryx.coordination.http.enabled), somente com certificado de cliente obrigatório; o executorId vem da única
     URI SAN do certificado e precisa constar na lista explícita de executores configurada pelo operador. Complete e fail
-    continuam apenas internos até fechar os efeitos duráveis de disponibilidade e publicação. Identidade, autorização
+    exigem uma segunda habilitação explícita (framoryx.coordination.http.outcomes-enabled) e registram somente o aceite
+    técnico do desfecho da execução: não criam ZipArchive, URL, disponibilidade para download, expiração nem atestam a
+    existência física do objeto. Acquire e lookup reconhecem falha terminal com kind failed. Identidade, autorização
     e lista de executores são verificadas antes de consultar ou divulgar estado, inclusive em respostas idempotentes.
     O documento não publica servidor nem configuração de deploy. IDs permanecem opacos e inteiros devem ser
     decodificados exatamente em int64/Long. Cabeçalhos de rastreabilidade descrevem o comportamento atual do filtro
@@ -32,9 +34,13 @@ paths:
       description: >-
         Reservar atomicamente ou reconhecer aquisição anterior pelo par (jobId, acquisitionKey). A mesma chave não
         cria outra tentativa nem estende lease; devolve identidade/parâmetros originais e prazo vigente, considerando
-        renovação concorrente já aceita. Reserva expirada/encerrada sem conclusão aceita retorna attempt_obsolete.
-        Job já concluído retorna o resultado aceito. A chave é específica da chamada lógica de um executor, não da
-        entrega duplicada do broker.
+        renovação concorrente já aceita. A mesma chave após expiração/substituição retorna attempt_obsolete e nunca
+        cria outra tentativa. Job já concluído retorna o resultado aceito; job com falha terminal retorna kind failed,
+        inclusive para uma chave nova. Com recuperação habilitada, uma chave nova cria outra tentativa somente se a
+        reserva corrente expirou sem desfecho e o total de tentativas ainda é menor que o máximo configurado, que inclui
+        a primeira; ao atingir o máximo, registra a falha attempts_exhausted na tentativa interrompida e a devolve. Sem
+        recuperação, reserva corrente expirada retorna job_not_eligible. A chave deve ser gerada por entrega do broker e
+        mantida nas repetições dessa mesma entrega; attempt_obsolete não autoriza ACK.
       parameters:
       - $ref: '#/components/parameters/TraceParent'
       - $ref: '#/components/parameters/TraceState'
@@ -52,7 +58,7 @@ paths:
                 $ref: '#/components/examples/AcquisitionRequestExample'
       responses:
         '200':
-          description: Atribuição ativa autorizada ou resultado já aceito; alternativas exclusivas.
+          description: Atribuição ativa autorizada, resultado já aceito ou falha terminal; alternativas exclusivas.
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
@@ -75,6 +81,10 @@ paths:
                   $ref: '#/components/examples/ActiveAssignmentAllFramesExample'
                 completed:
                   $ref: '#/components/examples/CompletedExecutionExample'
+                failed:
+                  $ref: '#/components/examples/FailedExecutionExample'
+                exhausted:
+                  $ref: '#/components/examples/AttemptsExhaustedExecutionExample'
         '400':
           $ref: '#/components/responses/Error400'
         '401':
@@ -100,7 +110,8 @@ paths:
       description: >-
         Consulta sem efeitos, usando POST somente para transportar IDs opacos no body. Não cria tentativa, não renova
         lease, não autoriza executar e não reconstrói acquisitionKey. Uma reserva expirada não é retornada como active.
-        Resposta perdida de acquire é reconciliada repetindo acquire com a mesma chave.
+        Resposta perdida de acquire é reconciliada repetindo acquire com a mesma chave. Falha terminal da tentativa
+        corrente é devolvida com kind failed; falhas de tentativas anteriores não são listadas.
       parameters:
       - $ref: '#/components/parameters/TraceParent'
       - $ref: '#/components/parameters/TraceState'
@@ -118,7 +129,7 @@ paths:
                 $ref: '#/components/examples/LookupRequestExample'
       responses:
         '200':
-          description: Resumo atual ou resultado aceito; unassigned não promete elegibilidade.
+          description: Resumo atual, resultado aceito ou falha terminal; unassigned não promete elegibilidade.
           headers:
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
@@ -141,6 +152,8 @@ paths:
                   $ref: '#/components/examples/ActiveExecutionExample'
                 completed:
                   $ref: '#/components/examples/CompletedExecutionExample'
+                failed:
+                  $ref: '#/components/examples/FailedExecutionExample'
         '400':
           $ref: '#/components/responses/Error400'
         '401':
@@ -220,15 +233,17 @@ paths:
       operationId: completeExtractionAttempt
       security:
       - workerCertificate: []
-      x-implementation-status: internal-only
+      x-implementation-status: opt-in
       tags:
       - coordination
       summary: Confirmar resultado duravelmente
       description: >-
         Reconhecer primeiro um resultado idêntico já aceito para a tentativa, inclusive após expiração. Conteúdo
         diferente conflita. Caso contrário exigir tentativa vigente e lease válido, validar identidade/destino/medidas
-        e persistir resultado, estado e efeitos duráveis atomicamente antes de responder. Upload isolado, confirmação
-        de publicação no broker ou ACK de consumo não são conclusão.
+        e persistir o aceite técnico atomicamente antes de responder. O aceite registra metadados declarados pelo
+        executor; não cria ZipArchive, URL, disponibilidade nem expiração e não atesta a existência física do objeto.
+        Upload isolado, confirmação de publicação no broker ou ACK de consumo não são conclusão. Exposto somente com
+        framoryx.coordination.http.outcomes-enabled=true.
       parameters:
       - $ref: '#/components/parameters/TraceParent'
       - $ref: '#/components/parameters/TraceState'
@@ -286,14 +301,16 @@ paths:
       operationId: reportExtractionFailure
       security:
       - workerCertificate: []
-      x-implementation-status: internal-only
+      x-implementation-status: opt-in
       tags:
       - coordination
       summary: Registrar falha da tentativa
       description: >-
         Verificar vigência/lease, registrar falha e encerrar autorização atomicamente, concorrendo com complete e
-        renew; na corrida com uma nova conclusão somente um desfecho é aceito e o outro fica obsoleto. Não decide
-        automaticamente retry, falha definitiva do job ou ACK. Reconhecer repetição idêntica já aceita antes de
+        renew; na corrida com uma nova conclusão somente um desfecho é aceito e o outro fica obsoleto. Falha informada
+        explicitamente é terminal para o job e não gera nova tentativa automática; acquire e lookup passam a devolvê-la
+        com kind failed. A resposta desta operação mantém a representação sem kind. Exposto somente com
+        framoryx.coordination.http.outcomes-enabled=true. Reconhecer repetição idêntica já aceita antes de
         verificar lease; conteúdo diferente retorna failure_conflict. Não substituir resultado concluído por falha,
         inclusive sob erro de limpeza posterior.
       parameters:
@@ -665,7 +682,33 @@ components:
           $ref: '#/components/schemas/FailureReport'
         recordedAt:
           $ref: '#/components/schemas/Timestamp'
-      description: Falha registrada para a tentativa. Não decide retry, falha definitiva do job ou ACK do broker.
+      description: >-
+        Falha registrada para a tentativa, sem kind, devolvida pela operação fail. É terminal para o job; não decide
+        ACK do broker.
+    FailedExecution:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - jobId
+      - attemptId
+      - failure
+      - recordedAt
+      properties:
+        kind:
+          const: failed
+          type: string
+        jobId:
+          $ref: '#/components/schemas/Identifier'
+        attemptId:
+          $ref: '#/components/schemas/Identifier'
+        failure:
+          $ref: '#/components/schemas/FailureReport'
+        recordedAt:
+          $ref: '#/components/schemas/Timestamp'
+      description: >-
+        Falha terminal durável da tentativa corrente, informada pelo executor ou registrada pelo serviço como
+        attempts_exhausted. Repetições preservam código, mensagem e recordedAt; não autoriza processar.
     Problem:
       type: object
       additionalProperties: false
@@ -719,22 +762,26 @@ components:
       oneOf:
       - $ref: '#/components/schemas/ActiveAssignment'
       - $ref: '#/components/schemas/CompletedExecution'
+      - $ref: '#/components/schemas/FailedExecution'
       discriminator:
         propertyName: kind
         mapping:
           active: '#/components/schemas/ActiveAssignment'
           completed: '#/components/schemas/CompletedExecution'
+          failed: '#/components/schemas/FailedExecution'
     LookupResponse:
       oneOf:
       - $ref: '#/components/schemas/UnassignedExecution'
       - $ref: '#/components/schemas/ActiveExecution'
       - $ref: '#/components/schemas/CompletedExecution'
+      - $ref: '#/components/schemas/FailedExecution'
       discriminator:
         propertyName: kind
         mapping:
           unassigned: '#/components/schemas/UnassignedExecution'
           active: '#/components/schemas/ActiveExecution'
           completed: '#/components/schemas/CompletedExecution'
+          failed: '#/components/schemas/FailedExecution'
   parameters:
     TraceParent:
       name: traceparent
@@ -1093,6 +1140,26 @@ components:
           code: source_unreadable
           message: Não foi possível ler o original autorizado.
         recordedAt: '2026-11-30T12:00:45Z'
+    FailedExecutionExample:
+      summary: Falha terminal da tentativa corrente reconhecida por acquire ou lookup.
+      value:
+        kind: failed
+        jobId: job-42
+        attemptId: attempt-3
+        failure:
+          code: source_unreadable
+          message: Não foi possível ler o original autorizado.
+        recordedAt: '2026-11-30T12:00:45Z'
+    AttemptsExhaustedExecutionExample:
+      summary: Máximo de tentativas atingido após a expiração da última reserva.
+      value:
+        kind: failed
+        jobId: job-42
+        attemptId: attempt-3
+        failure:
+          code: attempts_exhausted
+          message: O número máximo de tentativas de execução foi atingido sem resultado aceito.
+        recordedAt: '2026-11-30T12:01:00Z'
     InvalidRequestProblem:
       value:
         type: about:blank

@@ -44,6 +44,11 @@ internal class PostgresLockedExtraction(
             .param("job", storedJob.id).query { row, _ -> ExecutionRowMapping.completion(row)!! }.optional().orElse(null)
     }
 
+    override val attemptCount: Int get() = guarded {
+        jdbc.sql("SELECT count(*) FROM execution_reservations WHERE job_id = :job")
+            .param("job", storedJob.id).query(Int::class.java).single()
+    }
+
     override fun attempt(attemptId: String): ExecutionReservation? = guarded {
         PostgresText.validate(attemptId)
         find("id", attemptId)
@@ -87,7 +92,25 @@ internal class PostgresLockedExtraction(
     }
 
     override fun fail(failure: ExecutionFailure) = guarded {
-        val reservation = mutableReservation()
+        insertFailure(mutableReservation(), failure)
+    }
+
+    override fun exhaust(failure: ExecutionFailure) = guarded {
+        insertFailure(interruptedReservation(), failure)
+    }
+
+    override fun recover(replacement: ExecutionReservation) = guarded {
+        val interrupted = interruptedReservation()
+        validateNewReservation(replacement)
+        insert(replacement)
+        check(jdbc.sql("UPDATE extraction_jobs SET current_attempt_id = :attempt WHERE id = :job AND current_attempt_id = :interrupted")
+            .param("attempt", replacement.attempt.id).param("job", storedJob.id).param("interrupted", interrupted.attempt.id).update() == 1) {
+            "A tentativa interrompida deixou de ser a reserva atual."
+        }
+        currentId = replacement.attempt.id
+    }
+
+    private fun insertFailure(reservation: ExecutionReservation, failure: ExecutionFailure) {
         val report = failure.report
         require(report.jobId == storedJob.id && report.attemptId == reservation.attempt.id) { "A falha não pertence à extração e tentativa atuais." }
         require(failure.recordedAt == storedObservedAt) { "A falha deve usar o relógio da transação." }
@@ -97,7 +120,13 @@ internal class PostgresLockedExtraction(
             VALUES (:attempt, :job, 'failed', :recorded, :code, :message)
         """.trimIndent()).params(mapOf("attempt" to report.attemptId, "job" to report.jobId,
             "recorded" to failure.recordedAt.atOffset(ZoneOffset.UTC), "code" to report.code, "message" to report.message)).update()
-        Unit
+    }
+
+    private fun interruptedReservation(): ExecutionReservation {
+        val reservation = checkNotNull(currentReservation) { "A extração não possui reserva atual." }
+        check(!reservation.isActiveAt(storedObservedAt)) { "A reserva atual ainda está vigente." }
+        check(completion == null && failure(reservation.attempt.id) == null) { "A execução já possui estado terminal." }
+        return reservation
     }
 
     private fun mutableReservation(): ExecutionReservation {
@@ -110,10 +139,7 @@ internal class PostgresLockedExtraction(
     override fun reserve(reservation: ExecutionReservation) = guarded {
         check(completion == null) { "A extração já possui resultado aceito." }
         check(currentId == null) { "A extração já possui uma reserva de execução." }
-        require(reservation.attempt.jobId == storedJob.id) { "A reserva pertence a outra extração." }
-        require(reservation.attempt.createdAt == storedObservedAt) { "A criação da reserva deve usar o relógio da transação." }
-        require(reservation.source == storedSource) { "A origem da reserva diverge do vídeo registrado." }
-        validateText(reservation)
+        validateNewReservation(reservation)
         insert(reservation)
         check(jdbc.sql("UPDATE extraction_jobs SET current_attempt_id = :attempt WHERE id = :job AND current_attempt_id IS NULL")
             .param("attempt", reservation.attempt.id).param("job", storedJob.id).update() == 1) {
@@ -147,6 +173,13 @@ internal class PostgresLockedExtraction(
             "created" to reservation.attempt.createdAt.atOffset(ZoneOffset.UTC),
             "expires" to reservation.leaseExpiresAt.atOffset(ZoneOffset.UTC),
         )).update()
+    }
+
+    private fun validateNewReservation(reservation: ExecutionReservation) {
+        require(reservation.attempt.jobId == storedJob.id) { "A reserva pertence a outra extração." }
+        require(reservation.attempt.createdAt == storedObservedAt) { "A criação da reserva deve usar o relógio da transação." }
+        require(reservation.source == storedSource) { "A origem da reserva diverge do vídeo registrado." }
+        validateText(reservation)
     }
 
     private fun validateText(reservation: ExecutionReservation) {

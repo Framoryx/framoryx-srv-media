@@ -46,7 +46,7 @@ class ExecutionCoordinationConfiguration {
     @Bean
     fun acquireExtraction(store: ExecutionCoordinationStore, destinations: ArchiveDestinationFactory,
                           ids: AttemptIdGenerator, observer: CoordinationObserver, properties: ExecutionCoordinationProperties) =
-        AcquireExtraction(store, destinations, ids, observer, requireNotNull(properties.leaseDuration))
+        AcquireExtraction(store, destinations, ids, observer, requireNotNull(properties.leaseDuration), properties.recovery.policy())
 
     @Bean
     fun renewExtraction(store: ExecutionCoordinationStore, observer: CoordinationObserver, properties: ExecutionCoordinationProperties) =

@@ -234,13 +234,15 @@ class AcquireExtractionTest {
     }
 
     @Test
-    fun `failure closes the acquisition and never creates an automatic retry`() {
+    fun `terminal failure is recognized for any key and never creates an automatic retry`() {
         val harness = Harness()
         harness.useCase.acquire(request)
         val report = ExecutionLifecycleFixtures.report
-        harness.store.session.failures[report.attemptId] = ExecutionFailure(report, DomainFixtures.now)
-        assertEquals(AcquisitionOutcome.Rejected(CoordinationRejection.ATTEMPT_OBSOLETE), harness.useCase.acquire(request))
-        assertEquals(AcquisitionOutcome.Rejected(CoordinationRejection.JOB_NOT_ELIGIBLE), harness.useCase.acquire(request.copy(acquisitionKey = "new-key")))
+        val failure = ExecutionFailure(report, DomainFixtures.now)
+        harness.store.session.failures[report.attemptId] = failure
+        assertEquals(AcquisitionOutcome.Failed(failure), harness.useCase.acquire(request))
+        assertEquals(AcquisitionOutcome.Failed(failure), harness.useCase.acquire(request.copy(acquisitionKey = "new-key")))
+        assertEquals(AcquisitionOutcome.Rejected(CoordinationRejection.ACQUISITION_OWNER_MISMATCH), harness.useCase.acquire(request.copy(executorId = "other")))
         assertEquals(1, harness.generatedIds)
         assertEquals(1, harness.generatedDestinations)
         assertEquals(1, harness.store.session.writes)

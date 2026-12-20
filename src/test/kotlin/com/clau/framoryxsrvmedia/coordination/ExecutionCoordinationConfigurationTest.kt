@@ -5,6 +5,7 @@ import com.clau.framoryxsrvmedia.adapter.`in`.coordination.ExecutionCoordination
 import com.clau.framoryxsrvmedia.adapter.observability.IntegrationExecutor
 import com.clau.framoryxsrvmedia.adapter.out.coordination.ConfiguredArchiveDestinationFactory
 import com.clau.framoryxsrvmedia.adapter.out.persistence.DatabaseExecutor
+import com.clau.framoryxsrvmedia.application.coordination.RecoveryPolicy
 import com.clau.framoryxsrvmedia.application.port.out.ArchiveDestinationFactory
 import com.clau.framoryxsrvmedia.application.port.out.AttemptIdGenerator
 import com.clau.framoryxsrvmedia.application.port.out.ExecutionCoordinationStore
@@ -104,6 +105,28 @@ class ExecutionCoordinationConfigurationTest {
         assertFailsWith<DomainValidationException> { ConfiguredArchiveDestinationFactory(" ", "") }
         val attempt = ExtractionAttempt("attempt", "job", Instant.EPOCH)
         assertEquals("attempt.zip", ConfiguredArchiveDestinationFactory("archives", "").create(attempt).key)
+    }
+
+    @Test
+    fun `recovery stays disabled by default and requires an explicit positive maximum when enabled`() {
+        runner.withUserConfiguration(Dependencies::class.java).withPropertyValues(*configured).run { context ->
+            assertNull(context.startupFailure)
+            assertEquals(RecoveryPolicy.Disabled, context.getBean(ExecutionCoordinationProperties::class.java).recovery.policy())
+        }
+        runner.withUserConfiguration(Dependencies::class.java).withPropertyValues(*configured,
+            "framoryx.coordination.recovery.enabled=true", "framoryx.coordination.recovery.max-attempts=3").run { context ->
+            assertNull(context.startupFailure)
+            assertEquals(RecoveryPolicy.Enabled(3), context.getBean(ExecutionCoordinationProperties::class.java).recovery.policy())
+        }
+        for (maximum in listOf(emptyArray(), arrayOf("framoryx.coordination.recovery.max-attempts=0"),
+            arrayOf("framoryx.coordination.recovery.max-attempts=-2"))) {
+            runner.withUserConfiguration(Dependencies::class.java)
+                .withPropertyValues(*configured, "framoryx.coordination.recovery.enabled=true", *maximum).run { context ->
+                    assertNotNull(context.startupFailure)
+                }
+        }
+        assertNull(ExecutionCoordinationProperties.Recovery().maxAttempts)
+        assertEquals(RecoveryPolicy.Disabled, ExecutionCoordinationProperties.Recovery(enabled = false, maxAttempts = 0).policy())
     }
 
     @TestConfiguration(proxyBeanMethods = false)

@@ -33,7 +33,7 @@ class CoordinationHttpConfiguration {
     ): RouterFunction<ServerResponse> {
         requireMutualTls(environment)
         val exchange = CoordinationExchange(acquire, lookup, renew, complete, fail)
-        return CoordinationRoutes(exchange, CoordinationIdentity(properties.executors)).routes()
+        return CoordinationRoutes(exchange, CoordinationIdentity(properties.executors), properties.outcomesEnabled).routes()
     }
 
     private fun requireMutualTls(environment: Environment) {

@@ -67,6 +67,18 @@ class CoordinationHttpConfigurationTest {
         }
     }
 
+    @Test
+    fun `outcome routes require explicit opt-in on top of http exposure`() {
+        assertFalse(CoordinationHttpProperties(true, listOf("urn:framoryx:worker")).outcomesEnabled)
+        assertTrue(CoordinationHttpProperties(true, listOf("urn:framoryx:worker"), outcomesEnabled = true).outcomesEnabled)
+        assertFailsWith<IllegalArgumentException> { CoordinationHttpProperties(outcomesEnabled = true) }
+        runner.withUserConfiguration(UseCases::class.java)
+            .withPropertyValues(*mutualTls, *enabled, "framoryx.coordination.http.outcomes-enabled=true").run { context ->
+                assertNull(context.startupFailure)
+                assertTrue(context.containsBean("coordinationRoutes"))
+            }
+    }
+
     @TestConfiguration(proxyBeanMethods = false)
     class UseCases {
         private val fixture = CoordinationExchangeFixture()

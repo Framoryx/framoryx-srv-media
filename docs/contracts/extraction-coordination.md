@@ -1,6 +1,6 @@
 # Contrato de coordenação de extrações — provedor Spring
 
-Estado: contrato HTTP em proposta revisável, versão `0.1.1-draft`, 30/11/2026; rotas e schema inalterados. Aquisição e consulta existem como casos de uso internos validados localmente, desligados por padrão e sem rota ([RFC 0002](../rfcs/0002-aquisicao-consulta.md), [ADR 0004](../adrs/0004-aquisicao-execucao.md)); veja [Implementação interna](#implementação-interna-de-aquisição-e-consulta). Este documento formaliza, na contraparte Spring, a proposta de coordenação elaborada no repositório do worker. Renovação, conclusão e falha também existem como casos de uso internos ([RFC 0003](../rfcs/0003-ciclo-execucao.md)). Acquire, lookup e renew podem ser expostos por HTTP com TLS mútuo, em configuração opt-in ([ADR 0006](../adrs/0006-coordenacao-mtls.md)); complete e fail continuam sem rota. O aceite de metadados não implementa ainda os efeitos de disponibilidade e publicação exigidos pelo contrato completo. Cadastro, outbox e reservas de execução estão descritos em [persistência PostgreSQL](../database.md). A [especificação OpenAPI 3.1.1](extraction-coordination.openapi.yaml) descreve a representação; este documento descreve garantias transacionais, de concorrência e de idempotência que um schema não demonstra, além do estado de implementação e das decisões pendentes.
+Estado: contrato HTTP em proposta revisável, versão `0.2.0-draft`, 20/12/2026 (revisão anterior `0.1.1-draft`, 30/11/2026); rotas preservadas e schema estendido com `kind: failed` em acquire e lookup. Recuperação após lease expirado, ACK somente após desfecho durável e rotas de desfecho opt-in estão na [ADR 0007](../adrs/0007-recuperacao-ack-duravel.md) e na [RFC 0004](../rfcs/0004-recuperacao-desfechos-http.md); seus testes PostgreSQL reais ainda não foram executados e não há prova ponta a ponta com o worker. Aquisição e consulta existem como casos de uso internos validados localmente, desligados por padrão e sem rota ([RFC 0002](../rfcs/0002-aquisicao-consulta.md), [ADR 0004](../adrs/0004-aquisicao-execucao.md)); veja [Implementação interna](#implementação-interna-de-aquisição-e-consulta). Este documento formaliza, na contraparte Spring, a proposta de coordenação elaborada no repositório do worker. Renovação, conclusão e falha também existem como casos de uso internos ([RFC 0003](../rfcs/0003-ciclo-execucao.md)). Acquire, lookup e renew podem ser expostos por HTTP com TLS mútuo, em configuração opt-in ([ADR 0006](../adrs/0006-coordenacao-mtls.md)); complete e fail exigem a flag adicional `framoryx.coordination.http.outcomes-enabled`. O aceite de metadados não implementa disponibilidade, `ZipArchive` nem publicação de resultado. Cadastro, outbox e reservas de execução estão descritos em [persistência PostgreSQL](../database.md). A [especificação OpenAPI 3.1.1](extraction-coordination.openapi.yaml) descreve a representação; este documento descreve garantias transacionais, de concorrência e de idempotência que um schema não demonstra, além do estado de implementação e das decisões pendentes.
 
 A base é a proposta `0.1.0-draft` do worker (`docs/contracts/extraction-coordination.*` e RFC 0001 em `docs/rfcs/0001-extraction-execution.md` do repositório `Framoryx/framoryx-worker-extract`), também em revisão. Operações, rotas e campos foram preservados. Esta revisão descreve os cabeçalhos atuais do serviço, remove `x-request-id` do contrato de entrada e deixa o requestId local na resposta. A consulta sem efeitos não retorna conflito de tentativa (`409`); seus estados são resumidos na resposta 200. Estas clarificações diferenciam a revisão do draft de origem. Veja [Rastreabilidade](#rastreabilidade).
 
@@ -15,7 +15,7 @@ O serviço de mídia é a fonte de verdade de metadados, jobs, tentativas, resul
 | Papel | Orquestrar processamento e manipular bytes por portas | Autoridade de vídeos, jobs, tentativas, resultados e ZIPs |
 | Persistência de negócio | Sem escrita no banco do serviço | PostgreSQL/Flyway para cadastro de vídeo, job/trechos, intenção de despacho (V1/V2) e reservas de execução com lease (V3, validada localmente); V4 registra resultado único por job e falha por tentativa; renovação interna disponível, sem disponibilidade física ou efeitos de publicação |
 | Mensageria | Consumidor ainda não implementado | Publisher AMQP e relay da outbox implementados ([contrato v1](extraction-requested-v1.md), [ADR 0002](../adrs/0002-publicacao-outbox.md)); relay automático desabilitado por padrão |
-| Coordenação | Cliente HTTP das cinco operações e cliente mTLS, ainda não ligados ao runtime | Cinco casos de uso internos, desligados por padrão; rotas HTTP opt-in somente para acquire, lookup e renew |
+| Coordenação | Cliente HTTP das cinco operações e cliente mTLS, ainda não ligados ao runtime | Cinco casos de uso, desligados por padrão; acquire, lookup e renew por HTTP opt-in; complete e fail por flag adicional; recuperação opt-in |
 | Domínio | Modos, trechos e resultado validados | `ExtractionJob`, `ExtractionAttempt`, `ExecutionReservation`, `ExtractionResult`, `ZipArchive` e objetos de valor; com registros internos `ExecutionCompletion` e `ExecutionFailure` |
 | Autenticação interna | Cliente mTLS com CA do serviço e certificado do worker | TLS mútuo obrigatório; `executorId` = única URI SAN do certificado, autorizada por lista explícita |
 
@@ -32,8 +32,9 @@ Esta seção descreve o que o código deste serviço faz hoje, sem rota HTTP. O 
 | Ordem de decisão 1 (resultado aceito → `completed`) | Implementada internamente; devolve o resultado e instante persistidos |
 | Ordem de decisão 2 a 5 | Implementadas sob `FOR UPDATE OF job`, com relógio `clock_timestamp()` lido após o lock |
 | Passo 2 após renovação concorrente | A repetição devolve o `leaseExpiresAt` persistido, sem extensão implícita; `RenewExtraction` renova explicitamente |
-| Passo 5, job elegível | Somente job sem reserva. Reserva corrente expirada com chave nova devolve `job_not_eligible`; não há nova tentativa (D8) |
-| `lookup` com `unassigned`, `active`, `completed` | `NotFound`, `Unassigned` (inclusive reserva expirada ou com falha), `Active(attemptId, leaseExpiresAt)`; `Completed` devolve resultado e instante persistidos |
+| Passo 5, job elegível | Job sem reserva. Reserva corrente expirada sem desfecho: `job_not_eligible` sem recuperação; com recuperação, nova tentativa até o máximo configurado e, depois, `failed` com `attempts_exhausted` (D8, [ADR 0007](../adrs/0007-recuperacao-ack-duravel.md)) |
+| Falha da tentativa corrente | `failed` em acquire (qualquer chave do mesmo executor ou chave nova) e em lookup; antes da ADR 0007 era `attempt_obsolete`/`job_not_eligible` e `Unassigned` |
+| `lookup` com `unassigned`, `active`, `completed`, `failed` | `NotFound`, `Unassigned` (inclusive reserva expirada), `Active(attemptId, leaseExpiresAt)`, `Completed` com resultado e instante persistidos, `Failed` somente para a tentativa corrente |
 | Destino exclusivo | Chave `prefixo + attemptId + ".zip"` no bucket configurado; unicidade de bucket/chave e destino diferente da origem, mesmo com versões diferentes |
 | Erros `Problem` e códigos HTTP | Resultados selados com códigos estáveis (`job_not_found`, `forbidden`, `attempt_obsolete`, `attempt_unavailable`, `job_not_eligible`); tradução HTTP pendente |
 
@@ -43,11 +44,11 @@ A configuração `framoryx.coordination.enabled` é `false` por padrão. Habilit
 
 `RenewExtraction`, `CompleteExtraction` e `FailExtraction` usam a mesma transação bloqueada, com identidade operacional, fencing e lease pelo relógio PostgreSQL. Conclusão/falha idênticas já registradas são reconhecidas após vencimento, sem alterar instante; conteúdo diferente recebe conflito. Renovação não reativa tentativa encerrada. A V4 impõe um desfecho por tentativa e uma conclusão por job. Detalhes e limites no [ADR 0005](../adrs/0005-desfechos-execucao.md).
 
-O registro de conclusão é somente aceite interno de metadados. Não cria `ZipArchive`, disponibilidade de download, notificações ou intenções de publicação de resultado, nem verifica existência dos bytes. Portanto ainda não satisfaz sozinho o contrato HTTP de conclusão abaixo e não tem rota.
+O registro de conclusão é somente aceite interno de metadados. Não cria `ZipArchive`, disponibilidade de download, notificações ou intenções de publicação de resultado, nem verifica existência dos bytes. Com `framoryx.coordination.http.outcomes-enabled=true`, o 200 de `complete` expõe esse aceite técnico; ele é desfecho durável suficiente para o ACK de consumo (D7), mas não disponibilidade do ZIP. Os passos de disponibilidade e intenções de efeitos descritos em [Conclusão](#conclusão-duplicatas-e-concorrência) continuam pendentes.
 
 ## Exposição HTTP com TLS mútuo
 
-Decisão registrada no [ADR 0006](../adrs/0006-coordenacao-mtls.md). Com `framoryx.coordination.http.enabled=true`, o serviço registra `POST` para `acquire`, `lookup` e `renew`. `complete` e `fail` respondem `404` até que os efeitos duráveis de disponibilidade e publicação estejam fechados.
+Decisão registrada no [ADR 0006](../adrs/0006-coordenacao-mtls.md). Com `framoryx.coordination.http.enabled=true`, o serviço registra `POST` para `acquire`, `lookup` e `renew`. `complete` e `fail` respondem `404`, a menos que `framoryx.coordination.http.outcomes-enabled=true` também esteja configurado (default `false`); nesse caso usam a mesma identidade, autorização, validação de body e limite de tamanho, testados em `CoordinationOutcomesMutualTlsTest`.
 
 | Etapa | Comportamento |
 | --- | --- |
@@ -62,9 +63,9 @@ O operador fornece CA, certificado do servidor e lista de executores; nenhum cer
 
 ## Pré-condição de proteção
 
-O transporte e a identidade do chamador usam TLS mútuo (`securitySchemes.workerCertificate`, tipo `mutualTLS`). A autorização é uma lista explícita de executores, igual para as três operações expostas; permissões por operação não foram definidas. Proteção das referências de armazenamento continua pendente.
+O transporte e a identidade do chamador usam TLS mútuo (`securitySchemes.workerCertificate`, tipo `mutualTLS`). A autorização é uma lista explícita de executores, igual para todas as operações expostas; permissões por operação não foram definidas. Proteção das referências de armazenamento continua pendente.
 
-Toda chamada deve ter identidade e autorização verificadas antes de consultar ou divulgar estado, inclusive em respostas idempotentes. Reconhecer um aceite antes de checar o lease não dispensa essa proteção. `complete` e `fail` não devem ser registrados até fechar os efeitos duráveis.
+Toda chamada deve ter identidade e autorização verificadas antes de consultar ou divulgar estado, inclusive em respostas idempotentes. Reconhecer um aceite antes de checar o lease não dispensa essa proteção. `complete` e `fail` só são registrados com a flag de desfechos, separada e desligada por padrão.
 
 ## Operações
 
@@ -72,11 +73,11 @@ Payloads usam `application/json`; erros usam `application/problem+json`; respost
 
 | Operação | Rota POST | Resposta 200 | Efeito permitido | 409 aplicáveis |
 | --- | --- | --- | --- | --- |
-| Adquirir | `/internal/v1/extraction-coordination/acquire` | `active` com job/destino/lease ou `completed` | Criar atomicamente uma tentativa se elegível; reconhecer aquisição ou conclusão anterior | `job_not_eligible`, `attempt_unavailable`, `attempt_obsolete` |
-| Consultar | `/internal/v1/extraction-coordination/lookup` | `unassigned`, resumo `active` ou `completed` | Somente leitura | Não se aplica |
+| Adquirir | `/internal/v1/extraction-coordination/acquire` | `active` com job/destino/lease, `completed` ou `failed` | Criar atomicamente uma tentativa se elegível, inclusive recuperação opt-in; reconhecer aquisição, conclusão ou falha anterior | `job_not_eligible`, `attempt_unavailable`, `attempt_obsolete` |
+| Consultar | `/internal/v1/extraction-coordination/lookup` | `unassigned`, resumo `active`, `completed` ou `failed` | Somente leitura | Não se aplica |
 | Renovar | `/internal/v1/extraction-coordination/renew` | Resumo `active` com prazo vigente | Estender somente a autorização atual e válida | `attempt_obsolete` |
 | Concluir | `/internal/v1/extraction-coordination/complete` | `completed` com resultado e instante duráveis | Aceitar resultado ou reconhecer repetição idêntica | `result_conflict`, `attempt_obsolete` |
-| Informar falha | `/internal/v1/extraction-coordination/fail` | Falha e `recordedAt` duráveis | Encerrar a tentativa válida ou reconhecer repetição idêntica | `failure_conflict`, `attempt_obsolete` |
+| Informar falha | `/internal/v1/extraction-coordination/fail` | Falha e `recordedAt` duráveis, sem `kind` | Encerrar a tentativa válida ou reconhecer repetição idêntica | `failure_conflict`, `attempt_obsolete` |
 
 `400`, `401`, `403`, `404`, `500` e `503` são comuns a todas as operações, conforme a tabela de [erros](#erros-e-resultado-incerto).
 
@@ -84,7 +85,7 @@ Consulta não autoriza execução. `unassigned` significa ausência de tentativa
 
 ## Aquisição e idempotência
 
-`(jobId, acquisitionKey)` identifica uma chamada lógica de aquisição. O worker mantém a chave nas repetições dessa chamada, inclusive após perder a resposta HTTP. Execuções independentes, inclusive entregas duplicadas do broker em outro executor, usam chaves próprias. A chave não deve ser derivada somente do job, do `message_id` AMQP ou do `requestId`. O serviço vincula a aquisição ao chamador autenticado; a chave não é credencial, token de lease ou permissão.
+`(jobId, acquisitionKey)` identifica uma chamada lógica de aquisição. O worker mantém a chave nas repetições dessa chamada, inclusive após perder a resposta HTTP. Execuções independentes, inclusive entregas duplicadas do broker em outro executor, usam chaves próprias. A chave não deve ser derivada do job, do `message_id` AMQP ou do `requestId`: o consumidor gera um UUID aleatório por entrega do broker e o mantém em memória nas repetições dessa entrega (D7/D8, [ADR 0007](../adrs/0007-recuperacao-ack-duravel.md)). O serviço vincula a aquisição ao chamador autenticado; a chave não é credencial, token de lease ou permissão.
 
 Na mesma transação, após validar o acesso do chamador e o executor vinculado à chave de aquisição existente, o serviço verifica em ordem:
 
@@ -94,6 +95,8 @@ Na mesma transação, após validar o acesso do chamador e o executor vinculado 
 4. Outra aquisição com tentativa ativa: `409 attempt_unavailable`.
 5. Job não elegível: `409 job_not_eligible`. Elegível: atribuir tentativa e destino exclusivo e persistir antes de responder.
 
+Implementação atual: falha registrada na tentativa corrente é verificada logo após o passo 1 e devolve `failed`. Com recuperação habilitada, reserva corrente expirada sem desfecho torna o job elegível para uma chave nova até o máximo configurado (que inclui a primeira tentativa); ao atingi-lo, o serviço grava `attempts_exhausted` e devolve `failed`. A ordem completa está na [RFC 0004](../rfcs/0004-recuperacao-desfechos-http.md#ordem-de-decisão-do-acquire).
+
 Consultas e reenvios não criam tentativas implicitamente. Um executor reiniciado sem a chave antiga consulta, aguarda ou depende de recuperação autorizada pelo serviço; não reconstrói a aquisição a partir de logs. O horizonte de retenção dos registros de idempotência deve ser compatível com a recuperação do job; nenhum TTL numérico é definido aqui.
 
 ## Lease e fencing
@@ -102,7 +105,7 @@ Consultas e reenvios não criam tentativas implicitamente. Um executor reiniciad
 
 Renovar não reduz o prazo, não cria tentativa e não reativa reserva expirada, encerrada ou substituída. O worker não escolhe duração. Repetições de renovação podem devolver prazos diferentes; não há idempotência temporal. Resposta perdida não prova extensão: o worker consulta e reconcilia antes de continuar.
 
-Duração do lease, frequência de renovação, margem de segurança, timeouts de rede, retries e limites de ACK permanecem pendentes; nenhum timestamp de exemplo define default. Lease não é ACK, heartbeat nem extensão do timeout de entrega do broker.
+Duração do lease, frequência de renovação, margem de segurança, timeouts de rede e retries permanecem pendentes; nenhum timestamp de exemplo define default. Lease não é ACK, heartbeat nem extensão do timeout de entrega do broker. O ACK ocorre somente após desfecho durável (D7); a duração do lease precisa ser compatível com o `consumer_timeout`/delivery timeout do broker de cada ambiente, o que ainda não está configurado.
 
 ## Conclusão, duplicatas e concorrência
 
@@ -124,7 +127,7 @@ Upload concluído, presença do objeto, confirmação de publicação no broker 
 
 ## Registro de falha
 
-O worker informa `jobId`, `attemptId`, código e mensagem técnica. O serviço decide classificação, elegibilidade futura e estado oficial; receber uma falha não inicia retry, não publica nova mensagem e não torna a falha definitiva.
+O worker informa `jobId`, `attemptId`, código e mensagem técnica. O serviço decide o estado oficial. Desde a [ADR 0007](../adrs/0007-recuperacao-ack-duravel.md), falha explícita é terminal para o job: não inicia retry nem publica nova mensagem, e acquire/lookup a devolvem como `kind: failed`. A resposta de `fail` mantém o formato sem `kind`. Esgotamento de tentativas é registrado pelo próprio serviço com o código `attempts_exhausted`, por caminho dedicado que exige reserva expirada sem desfecho.
 
 Falha idêntica já aceita é reconhecida antes de exigir lease, preservando `recordedAt` e efeitos. Conteúdo diferente recebe `409 failure_conflict`. Nova falha exige tentativa vigente e válida e nunca substitui conclusão aceita; erro de limpeza após conclusão é diagnóstico, não falha da tentativa. Verificar lease, registrar falha, encerrar autorização e registrar intenções duráveis ocorrem na mesma transação. Na corrida entre nova conclusão e nova falha apenas um desfecho é aceito; o outro recebe `attempt_obsolete`. Renovação concorrente não reativa tentativa encerrada. Cancelamento de job não faz parte deste contrato.
 
@@ -165,7 +168,7 @@ O schema valida campos, tipos, enums, faixas, ao menos um trecho e intervalo pos
 | `ExtractionResult` | `ExtractionResult` (`processingDuration` em `Duration`) | — |
 | `completedAt` | `ZipArchive.availableAt` como candidato | Equivalência entre conclusão e disponibilidade a confirmar |
 | `destination`, `leaseExpiresAt` | `ExecutionReservation.destination`, `ExecutionReservation.leaseExpiresAt` | Mapeamento para a representação HTTP pendente |
-| `FailureReport`, `recordedAt` | `FailureReport` e `ExecutionFailure` | Registro interno, sem classificação definitiva ou retry automático |
+| `FailureReport`, `recordedAt` | `FailureReport` e `ExecutionFailure` | Falha terminal do job, sem retry automático; `attempts_exhausted` gerado pelo serviço |
 
 `ZipArchive.create` já verifica que tentativa, resultado, job e vídeo pertencem ao mesmo job. `ExecutionReservation` verifica destino diferente da origem em bucket e chave. A conclusão interna verifica o destino autorizado e persiste o resultado; evidências físicas e efeitos de disponibilidade/publicação continuam pendentes.
 
@@ -173,7 +176,7 @@ O schema valida campos, tipos, enums, faixas, ao menos um trecho e intervalo pos
 
 O [contrato AMQP v1](extraction-requested-v1.md) já implementado publica `{schemaVersion, jobId}` com `message_id` estável fornecido pelo chamador. A mensagem avisa que um job existe; não atribui tentativa, lease ou destino. O worker obtém esses dados somente por `acquire`.
 
-Confirmação positiva do broker significa aceite da publicação sem return observado. Ela não indica consumo, aquisição, processamento ou conclusão. O momento do ACK de consumo pelo worker continua pendente (D7 do RFC 0001) e não substitui `complete`.
+Confirmação positiva do broker significa aceite da publicação sem return observado. Ela não indica consumo, aquisição, processamento ou conclusão. O ACK de consumo pelo worker ocorre somente após desfecho durável (`completed` ou `failed`), conforme D7 na [ADR 0007](../adrs/0007-recuperacao-ack-duravel.md); ele não substitui `complete`, e `attempt_obsolete` não o autoriza. A implementação no consumidor ainda está pendente.
 
 O contrato AMQP e este contrato exigem que a chave de aquisição distinga execuções independentes. Como redeliveries preservam o `message_id`, usar somente esse valor faria executores distintos compartilharem a mesma autorização. A identidade estável da mensagem é correlação de despacho, não credencial nem chave suficiente de posse.
 
@@ -208,16 +211,19 @@ Diferenças com a proposta do worker, sem decisão tomada: o worker trata `x-cor
 | Inteiros acima de `2^53` e próximos de `MaxInt64` | Preservados e comparados exatamente |
 | Campos desconhecidos, decimais e strings numéricas | `400 invalid_request` |
 | Chamada sem identidade comprovada | `401`/`403` antes de qualquer divulgação de estado |
+| Nova entrega após lease expirado, recuperação ligada | Uma única nova tentativa sob concorrência; chave antiga `attempt_obsolete`; worker antigo não renova, conclui nem falha |
+| Máximo de tentativas atingido | `attempts_exhausted` gravado uma vez e devolvido como `failed` nas repetições |
+| Falha explícita ou conclusão aceita | Nunca recuperadas; `failed`/`completed` para qualquer nova entrega |
 
-Os cenários de aquisição e consulta sem HTTP foram verificados localmente conforme a [RFC 0002](../rfcs/0002-aquisicao-consulta.md#verificação); as transições internas e a V4 estão descritas na [RFC 0003](../rfcs/0003-ciclo-execucao.md). A exposição HTTP e os efeitos de disponibilidade/publicação permanecem pendentes. Validar o OpenAPI e seus exemplos comprova consistência de representação. Concorrência, durabilidade, autorização, lease e recuperação exigem testes contra a implementação e o banco escolhidos.
+Os cenários de aquisição e consulta sem HTTP foram verificados localmente conforme a [RFC 0002](../rfcs/0002-aquisicao-consulta.md#verificação); as transições internas e a V4 estão descritas na [RFC 0003](../rfcs/0003-ciclo-execucao.md). Recuperação e rotas de desfecho estão na [RFC 0004](../rfcs/0004-recuperacao-desfechos-http.md); os testes PostgreSQL reais da recuperação estão escritos e ainda não foram executados. Efeitos de disponibilidade/publicação e prova ponta a ponta com o worker permanecem pendentes. Validar o OpenAPI e seus exemplos comprova consistência de representação. Concorrência, durabilidade, autorização, lease e recuperação exigem testes contra a implementação e o banco escolhidos.
 
 ## Decisões pendentes
 
 - Autorização por operação além da lista de executores, rotação/revogação de certificados e separação de listeners.
 - Integração dos efeitos de disponibilidade e publicação com os desfechos internos; serialização pelo job e unicidade da V4 definidas no [ADR 0005](../adrs/0005-desfechos-execucao.md).
-- Duração de lease por ambiente, cadência de renovação, timeouts, retries, limites de ACK e retenção de reservas e chaves de aquisição.
-- Classificação de falhas, política de recuperação e nova tentativa (D8).
-- Momento do ACK de consumo (D7); geração e recuperação da `acquisitionKey` no futuro consumidor.
+- Duração de lease e máximo de tentativas por ambiente, cadência de renovação, timeouts, relação com o timeout de entrega do broker e retenção de reservas e chaves de aquisição.
+- Classificação de falhas. Recuperação após lease expirado e máximo configurável foram decididos (D8, [ADR 0007](../adrs/0007-recuperacao-ack-duravel.md)).
+- Implementação no consumidor do ACK após desfecho durável (D7, decidido) e da `acquisitionKey` aleatória por entrega.
 - Formato aceito de IDs de rastreabilidade e conjunto de espaços para identificadores entre Go e Kotlin.
 - Representação `Problem` no handler do serviço.
 - Validação de evidências do armazenamento antes do aceite e equivalência entre `completedAt` e disponibilidade.

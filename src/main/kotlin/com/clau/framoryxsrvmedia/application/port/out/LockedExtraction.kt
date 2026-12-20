@@ -13,6 +13,7 @@ interface LockedExtraction {
     val observedAt: Instant
     val currentReservation: ExecutionReservation?
     val completion: ExecutionCompletion?
+    val attemptCount: Int
     fun acquisition(key: String): ExecutionReservation?
     fun attempt(attemptId: String): ExecutionReservation?
     fun failure(attemptId: String): ExecutionFailure?
@@ -20,4 +21,6 @@ interface LockedExtraction {
     fun renew(leaseExpiresAt: Instant)
     fun complete(completion: ExecutionCompletion)
     fun fail(failure: ExecutionFailure)
+    fun recover(replacement: ExecutionReservation)
+    fun exhaust(failure: ExecutionFailure)
 }

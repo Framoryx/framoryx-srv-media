@@ -1,11 +1,13 @@
 package com.clau.framoryxsrvmedia.adapter.observability
 
 import com.clau.framoryxsrvmedia.application.coordination.AcquisitionOutcome
+import com.clau.framoryxsrvmedia.application.coordination.AttemptExhaustion
 import com.clau.framoryxsrvmedia.application.coordination.CoordinationOperation
 import com.clau.framoryxsrvmedia.application.coordination.CoordinationOutcome
 import com.clau.framoryxsrvmedia.application.coordination.TransitionOutcome
 import com.clau.framoryxsrvmedia.application.coordination.LookupOutcome
 import com.clau.framoryxsrvmedia.application.port.out.CoordinationObserver
+import com.clau.framoryxsrvmedia.domain.entity.ExecutionFailure
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Timer
 import io.micrometer.tracing.Tracer
@@ -24,6 +26,7 @@ class ObservedCoordination(private val tracer: Tracer, private val meters: Meter
                 try {
                     action().also { result ->
                         span.tag("coordination.outcome", result.kind.name.lowercase())
+                        failureOf(result)?.let { span.tag("coordination.failure", it.classification()) }
                         completed(name, jobId, result, started)
                     }
                 } catch (failure: Exception) {
@@ -56,12 +59,22 @@ class ObservedCoordination(private val tracer: Tracer, private val meters: Meter
             is LookupOutcome.Completed -> result.completion.result.attemptId
             is TransitionOutcome.Renewed -> result.reservation.attempt.id
             is TransitionOutcome.Completed -> result.completion.result.attemptId
-            is TransitionOutcome.Failed -> result.failure.report.attemptId
-            else -> null
+            else -> failureOf(result)?.report?.attemptId
         }
         if (attemptId != null) event.addKeyValue("attemptId", attemptId)
+        failureOf(result)?.let { event.addKeyValue("coordination.failure", it.classification()) }
         event.log("Operação de coordenação concluída.")
     }
+
+    private fun failureOf(result: CoordinationOutcome): ExecutionFailure? = when (result) {
+        is AcquisitionOutcome.Failed -> result.failure
+        is LookupOutcome.Failed -> result.failure
+        is TransitionOutcome.Failed -> result.failure
+        else -> null
+    }
+
+    private fun ExecutionFailure.classification(): String =
+        if (report.code == AttemptExhaustion.CODE) AttemptExhaustion.CODE else REPORTED_FAILURE
 
     private fun failed(operation: String, jobId: String, started: Long, failure: Exception) {
         recordDuration(operation, "error", started)
@@ -77,4 +90,8 @@ class ObservedCoordination(private val tracer: Tracer, private val meters: Meter
     }
 
     private fun elapsedMillis(started: Long) = (System.nanoTime() - started) / 1_000_000.0
+
+    private companion object {
+        const val REPORTED_FAILURE = "reported"
+    }
 }

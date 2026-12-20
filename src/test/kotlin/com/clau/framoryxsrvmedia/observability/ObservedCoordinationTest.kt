@@ -4,6 +4,8 @@ import com.clau.framoryxsrvmedia.adapter.`in`.context.RequestContext
 import com.clau.framoryxsrvmedia.adapter.`in`.context.RequestContextScope
 import com.clau.framoryxsrvmedia.adapter.observability.ObservedCoordination
 import com.clau.framoryxsrvmedia.application.coordination.AcquisitionOutcome
+import com.clau.framoryxsrvmedia.application.coordination.AttemptExhaustion
+import com.clau.framoryxsrvmedia.application.coordination.CoordinationOutcomeKind
 import com.clau.framoryxsrvmedia.application.coordination.CoordinationRejection
 import com.clau.framoryxsrvmedia.application.coordination.CoordinationOperation
 import com.clau.framoryxsrvmedia.application.coordination.CoordinationOutcome
@@ -62,7 +64,8 @@ class ObservedCoordinationTest {
             AcquisitionOutcome.Rejected(CoordinationRejection.ATTEMPT_UNAVAILABLE), LookupOutcome.Active("attempt", reservation.leaseExpiresAt),
             LookupOutcome.Unassigned, LookupOutcome.NotFound, AcquisitionOutcome.Completed(completion),
             LookupOutcome.Completed(completion), TransitionOutcome.Renewed(reservation), TransitionOutcome.Completed(completion),
-            TransitionOutcome.Failed(failure), TransitionOutcome.Rejected(CoordinationRejection.RESULT_CONFLICT))
+            TransitionOutcome.Failed(failure), TransitionOutcome.Rejected(CoordinationRejection.RESULT_CONFLICT),
+            AcquisitionOutcome.Failed(failure), LookupOutcome.Failed(failure))
         for (outcome in outcomes) {
             val jobId = UUID.randomUUID().toString()
             val operation = when (outcome) {
@@ -86,16 +89,19 @@ class ObservedCoordinationTest {
             val expectedAttempt = when (outcome) {
                 is AcquisitionOutcome.Assigned, is AcquisitionOutcome.Completed, is LookupOutcome.Active,
                 is LookupOutcome.Completed, is TransitionOutcome.Renewed, is TransitionOutcome.Completed,
-                is TransitionOutcome.Failed -> reservation.attempt.id
+                is TransitionOutcome.Failed, is AcquisitionOutcome.Failed, is LookupOutcome.Failed -> reservation.attempt.id
                 else -> null
             }
             assertEquals(expectedAttempt, record["attemptId"])
+            val expectedFailure = if (outcome.kind == CoordinationOutcomeKind.FAILED) "reported" else null
+            assertEquals(expectedFailure, record["coordination.failure"])
             assertFalse(record.containsKey("exception.type"))
             val span = spans.await(1) { it.name == "coordination.${operation.name.lowercase()}" && it.attributes.get(AttributeKey.stringKey("jobId")) == jobId }.single()
             assertEquals(span.traceId, record["traceId"])
             assertEquals(span.spanId, record["spanId"])
             context.mdcValues().forEach { (key, value) -> assertEquals(value, span.attributes.get(AttributeKey.stringKey(key))) }
             assertFalse(span.events.any { it.name == "exception" })
+            assertEquals(expectedFailure, span.attributes.get(AttributeKey.stringKey("coordination.failure")))
             assertNull(RequestContext.current())
             assertNull(tracer.currentSpan())
         }
@@ -103,6 +109,45 @@ class ObservedCoordinationTest {
         assertEquals(previousCount + outcomes.size.toLong(), timers.sumOf { it.count() })
         timers.forEach { timer -> assertEquals(setOf("operation", "outcome"), timer.id.tags.map { it.key }.toSet()) }
         listOf("never-log-acquisition", "never-log-bucket", "never-log-object", "never-log-failure-code", "never-log-failure-message").forEach { assertFalse(output.all.contains(it)) }
+    }
+
+    @Test
+    fun `failed outcomes classify only reserved exhaustion and never expose raw failure content`(output: CapturedOutput) {
+        val observer = ObservedCoordination(tracer, meters)
+        val exhaustedReport = FailureReport(DomainFixtures.job.id, "exhausted-attempt", AttemptExhaustion.CODE, "never-log-exhaustion-message")
+        val reportedReport = FailureReport(DomainFixtures.job.id, "reported-attempt", "Attempts_Exhausted", "never-log-reported-message")
+        val cases = listOf(
+            Triple(CoordinationOperation.ACQUIRE, AcquisitionOutcome.Failed(ExecutionFailure(exhaustedReport, DomainFixtures.now)), "attempts_exhausted"),
+            Triple(CoordinationOperation.LOOKUP, LookupOutcome.Failed(ExecutionFailure(exhaustedReport, DomainFixtures.now)), "attempts_exhausted"),
+            Triple(CoordinationOperation.FAIL, TransitionOutcome.Failed(ExecutionFailure(reportedReport, DomainFixtures.now)), "reported"),
+            Triple(CoordinationOperation.ACQUIRE, AcquisitionOutcome.Failed(ExecutionFailure(reportedReport, DomainFixtures.now)), "reported"),
+        )
+        for ((operation, outcome, classification) in cases) {
+            val jobId = UUID.randomUUID().toString()
+            assertSame(outcome, observer.observe(operation, jobId) { outcome })
+            val record = records(output.all, jobId).single()
+            val report = when (outcome) {
+                is AcquisitionOutcome.Failed -> outcome.failure.report
+                is LookupOutcome.Failed -> outcome.failure.report
+                is TransitionOutcome.Failed -> outcome.failure.report
+                else -> error("Resultado sem falha.")
+            }
+            assertEquals("failed", record["event.outcome"])
+            assertEquals(report.attemptId, record["attemptId"])
+            assertEquals(classification, record["coordination.failure"])
+            assertNull(record["coordination.code"])
+            val span = spans.await(1) { it.attributes.get(AttributeKey.stringKey("jobId")) == jobId }.single()
+            assertEquals(classification, span.attributes.get(AttributeKey.stringKey("coordination.failure")))
+            assertEquals("failed", span.attributes.get(AttributeKey.stringKey("coordination.outcome")))
+            span.attributes.asMap().values.forEach { value ->
+                assertFalse(value.toString().contains("never-log") || value.toString() == "Attempts_Exhausted")
+            }
+        }
+        meters.find("framoryx.app.coordination.operation").timers().forEach { timer ->
+            assertEquals(setOf("operation", "outcome"), timer.id.tags.map { it.key }.toSet())
+            assertFalse(timer.id.tags.any { it.value.contains("attempt") || it.value.contains("never-log") })
+        }
+        listOf("never-log-exhaustion-message", "never-log-reported-message", "Attempts_Exhausted").forEach { assertFalse(output.all.contains(it)) }
     }
 
     @Test

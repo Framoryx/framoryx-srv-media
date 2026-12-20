@@ -82,13 +82,13 @@ class LookupExtractionTest {
     }
 
     @Test
-    fun `lookup exposes official completion after lease expiry and hides failed attempts without mutation`() {
+    fun `lookup exposes official completion after lease expiry and terminal failure without mutation`() {
         val fixture = ExecutionLifecycleFixtures
         val store = fixture.store()
         val lookup = LookupExtraction(store, RecordingCoordinationObserver())
         val failure = ExecutionFailure(fixture.report, DomainFixtures.now)
         store.session.failures[fixture.request.attemptId] = failure
-        assertEquals(LookupOutcome.Unassigned, lookup.lookup(fixture.request.jobId))
+        assertEquals(LookupOutcome.Failed(failure), lookup.lookup(fixture.request.jobId))
         val completion = ExecutionCompletion(DomainFixtures.result, DomainFixtures.now)
         store.session.completion = completion
         store.session.observedAt = fixture.reservation.leaseExpiresAt.plusSeconds(100)
