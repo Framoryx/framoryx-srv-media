@@ -246,3 +246,5 @@ Referências: [tracing no Spring Boot](https://docs.spring.io/spring-boot/refere
 ## Preparação de homologação
 
 A CI valida PRs e pushes para `develop` e `main`. A prontidão do serviço e as definições de infraestrutura pendentes estão em [homologação](docs/homologacao.md).
+
+A imagem local mantém a base Temurin 25 fixada por digest e atualiza explicitamente os pacotes Alpine de BusyBox e OpenSSL para as versões corrigidas presentes no Dockerfile. As versões são iguais em amd64 e arm64; a jornada coordenada no repositório do worker constrói e verifica as duas imagens com Trivy antes da execução no kind. Atualizações futuras desses pacotes devem preservar a compatibilidade nas duas arquiteturas e passar pelos mesmos scans.
