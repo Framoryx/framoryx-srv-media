@@ -4,7 +4,7 @@
 - Data: 09/12/2026.
 - Relacionados: [ADR 0001](0001-postgresql-metadados.md), [ADR 0002](0002-publicacao-outbox.md), [RFC 0002](../rfcs/0002-aquisicao-consulta.md), [contrato de coordenação](../contracts/extraction-coordination.md), [persistência](../database.md).
 
-A [ADR 0005](0005-desfechos-execucao.md) complementa esta decisão com renovação, conclusão e falha internas.
+A [ADR 0005](0005-desfechos-execucao.md) complementa esta decisão com renovação, conclusão e falha internas. A [ADR 0007](0007-recuperacao-ack-duravel.md) acrescenta, por configuração opt-in, nova tentativa após lease expirado sem desfecho e o registro de esgotamento; sem ela, o comportamento descrito aqui permanece.
 
 ## Contexto
 

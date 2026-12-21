@@ -5,6 +5,7 @@ import com.clau.framoryxsrvmedia.application.coordination.CoordinationOperation
 import com.clau.framoryxsrvmedia.application.coordination.CoordinationSessionFake
 import com.clau.framoryxsrvmedia.application.coordination.CoordinationStoreFake
 import com.clau.framoryxsrvmedia.application.coordination.RecordingCoordinationObserver
+import com.clau.framoryxsrvmedia.application.coordination.RecoveryPolicy
 import com.clau.framoryxsrvmedia.application.usecase.AcquireExtraction
 import com.clau.framoryxsrvmedia.application.usecase.CompleteExtraction
 import com.clau.framoryxsrvmedia.application.usecase.FailExtraction
@@ -57,6 +58,7 @@ internal class CoordinationExchangeFixture(
     ),
     sourceVersion: String? = "versao-origem",
     now: Instant = Instant.parse("2026-11-30T11:59:00Z"),
+    recovery: RecoveryPolicy = RecoveryPolicy.Disabled,
 ) {
     val observer = RecordingCoordinationObserver()
     val store = CoordinationStoreFake(CoordinationSessionFake(
@@ -65,7 +67,7 @@ internal class CoordinationExchangeFixture(
         now,
     ))
     private val lease = Duration.ofMinutes(2)
-    val acquire = AcquireExtraction(store, { ObjectReference("resultados-exemplo", "jobs/$jobId/$attemptId/frames.zip") }, { attemptId }, observer, lease)
+    val acquire = AcquireExtraction(store, { ObjectReference("resultados-exemplo", "jobs/$jobId/$attemptId/frames.zip") }, { attemptId }, observer, lease, recovery)
     val lookup = LookupExtraction(store, observer)
     val renew = RenewExtraction(store, observer, lease)
     val complete = CompleteExtraction(store, observer)

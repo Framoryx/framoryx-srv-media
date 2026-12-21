@@ -1,6 +1,7 @@
 # ADR 0006 — Coordenação HTTP protegida por TLS mútuo
 
 - Estado: implementada para acquire, lookup e renew, desligada por padrão; testes comuns aprovados localmente. Sem validação PostgreSQL, CI remota ou ponta a ponta com o worker.
+- Atualização de 20/12/2026: complete e fail usam a mesma identidade mTLS e só são registradas com `framoryx.coordination.http.outcomes-enabled=true`, conforme a [ADR 0007](0007-recuperacao-ack-duravel.md).
 - Data: 10/12/2026.
 - Complementa: [ADR 0004](0004-aquisicao-execucao.md), [ADR 0005](0005-desfechos-execucao.md), [contrato de coordenação](../contracts/extraction-coordination.md).
 

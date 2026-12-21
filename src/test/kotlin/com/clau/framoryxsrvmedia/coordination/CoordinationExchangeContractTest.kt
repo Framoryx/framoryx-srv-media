@@ -1,6 +1,7 @@
 package com.clau.framoryxsrvmedia.coordination
 
 import com.clau.framoryxsrvmedia.application.coordination.CoordinationOperation.*
+import com.clau.framoryxsrvmedia.application.coordination.RecoveryPolicy
 import com.clau.framoryxsrvmedia.coordination.CoordinationExamples.example
 import com.clau.framoryxsrvmedia.coordination.CoordinationExamples.json
 import com.clau.framoryxsrvmedia.domain.enums.ExtractionMode
@@ -74,8 +75,25 @@ class CoordinationExchangeContractTest {
         assertSuccess(fixture.callExample(FAIL, "FailureRequestExample"), example("RecordedFailureExample"))
         fixture.store.session.observedAt = Instant.parse("2026-11-30T13:00:00Z")
         assertSuccess(fixture.callExample(FAIL, "FailureRequestExample"), example("RecordedFailureExample"))
-        assertSuccess(fixture.callExample(LOOKUP, "LookupRequestExample"), example("UnassignedExecutionExample"))
+        assertSuccess(fixture.callExample(LOOKUP, "LookupRequestExample"), example("FailedExecutionExample"))
+        assertSuccess(fixture.callExample(ACQUIRE, "AcquisitionRequestExample"), example("FailedExecutionExample"))
+        assertSuccess(fixture.execute(ACQUIRE, """{"jobId":"job-42","acquisitionKey":"entrega-nova"}""".toByteArray()), example("FailedExecutionExample"))
         assertEquals(1, fixture.store.session.failureReports)
+        assertEquals(1, fixture.store.session.history.size)
+    }
+
+    @Test
+    fun `exhausted attempts are recorded once and replayed as the documented failed representation`() {
+        val fixture = CoordinationExchangeFixture(recovery = RecoveryPolicy.Enabled(1))
+        fixture.callExample(ACQUIRE, "AcquisitionRequestExample")
+        fixture.store.session.observedAt = Instant.parse("2026-11-30T12:01:00Z")
+        val exhausted = example("AttemptsExhaustedExecutionExample")
+        assertSuccess(fixture.execute(ACQUIRE, """{"jobId":"job-42","acquisitionKey":"entrega-2"}""".toByteArray()), exhausted)
+        fixture.store.session.observedAt = Instant.parse("2026-11-30T13:00:00Z")
+        assertSuccess(fixture.execute(ACQUIRE, """{"jobId":"job-42","acquisitionKey":"entrega-3"}""".toByteArray()), exhausted)
+        assertSuccess(fixture.callExample(LOOKUP, "LookupRequestExample"), exhausted)
+        assertEquals(1, fixture.store.session.exhaustions)
+        assertEquals(1, fixture.store.session.history.size)
     }
 
     @Test

@@ -3,6 +3,7 @@
 - Estado: implementada internamente, testes comuns aprovados; validação PostgreSQL pendente. Sem rotas HTTP.
 - Data: 09/12/2026.
 - Complementa: [ADR 0004](0004-aquisicao-execucao.md), [RFC 0003](../rfcs/0003-ciclo-execucao.md).
+- Atualização de 20/12/2026: a [ADR 0007](0007-recuperacao-ack-duravel.md) registra D7 e D8. Falha explícita passou a ser terminal para o job e é devolvida por acquire/lookup como `kind: failed`; complete e fail podem ser expostos por flag própria. O texto abaixo preserva a decisão original.
 
 ## Decisão
 

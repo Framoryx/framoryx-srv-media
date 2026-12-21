@@ -28,6 +28,12 @@ internal class CoordinationSessionFake(
         private set
     var writes = 0
         private set
+    var recoveries = 0
+        private set
+    var exhaustions = 0
+        private set
+
+    override val attemptCount: Int get() = history.size
 
     override fun acquisition(key: String): ExecutionReservation? = history[key]
     override fun attempt(attemptId: String): ExecutionReservation? = history.values.find { it.attempt.id == attemptId }
@@ -47,6 +53,21 @@ internal class CoordinationSessionFake(
 
     override fun fail(failure: ExecutionFailure) {
         failureReports++
+        failures[failure.report.attemptId] = failure
+    }
+
+    override fun recover(replacement: ExecutionReservation) {
+        val interrupted = checkNotNull(currentReservation)
+        check(!interrupted.isActiveAt(observedAt) && completion == null && failures[interrupted.attempt.id] == null)
+        recoveries++
+        currentReservation = replacement
+        history[replacement.acquisitionKey] = replacement
+    }
+
+    override fun exhaust(failure: ExecutionFailure) {
+        val interrupted = checkNotNull(currentReservation)
+        check(!interrupted.isActiveAt(observedAt) && failure.report.attemptId == interrupted.attempt.id)
+        exhaustions++
         failures[failure.report.attemptId] = failure
     }
 
