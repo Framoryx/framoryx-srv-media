@@ -1,5 +1,7 @@
 # RFC 0002 — Aquisição e consulta interna de execução
 
+> Atualização em 21/12/2026: esta RFC preserva o recorte e as evidências da entrega original. As observações de ausência de consumidor, HTTP, ACK, recuperação e execução dos testes foram superadas pelas [RFC 0004](0004-recuperacao-desfechos-http.md) e [evidências atuais](../arquitetura.md#evidências-e-limites). Pendências de disponibilidade de ZIP e HML continuam abertas.
+
 - Estado: implementação interna validada localmente; configuração desabilitada por padrão. Contrato HTTP continua proposto.
 - Data: 09/12/2026.
 - Decisões: [ADR 0001](../adrs/0001-postgresql-metadados.md), [ADR 0002](../adrs/0002-publicacao-outbox.md), [ADR 0004](../adrs/0004-aquisicao-execucao.md).

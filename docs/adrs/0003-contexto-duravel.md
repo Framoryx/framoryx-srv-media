@@ -32,7 +32,7 @@ Na publicação síncrona, os IDs da operação vêm do MDC da requisição e o 
 - O span de publicação pode chegar muito depois do encerramento do trace original, inclusive em outro dia. Backends de APM podem já ter fechado ou descartado esse trace, ou exibi-lo de forma fragmentada. A continuação é tentada pelo contexto W3C; retenção e exibição dependem do backend e não são prometidas.
 - Com amostrador baseado no pai, a flag de amostragem gravada no `traceparent` pode prevalecer sobre a configuração vigente no momento da publicação.
 - Contexto inválido em linha existente não deve ser corrigido silenciosamente; a linha fica para reconciliação.
-- O worker Go hoje aceita `correlationId` somente como UUID e não modela `journalId` nem `sessionId`. A interoperabilidade desses headers continua pendente e não é resolvida por este ADR.
+- Na data original desta ADR, o worker aceitava `correlationId` somente como UUID e não modelava `journalId`/`sessionId`. Essa limitação foi superada no consumidor local: os três headers são propagados e validados na jornada integrada; veja [logs](../logging.md).
 
 ## Alternativas consideradas
 
