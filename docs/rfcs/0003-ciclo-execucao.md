@@ -1,5 +1,7 @@
 # RFC 0003 — Ciclo interno da execução e integração futura do worker
 
+> Atualização em 21/12/2026: esta RFC preserva o recorte e as evidências da entrega original. As observações de ausência de consumidor, HTTP, ACK, recuperação e execução dos testes foram superadas pelas [RFC 0004](0004-recuperacao-desfechos-http.md) e [evidências atuais](../arquitetura.md#evidências-e-limites). Pendências de disponibilidade de ZIP e HML continuam abertas.
+
 - Estado: implementação interna com testes comuns aprovados; validação PostgreSQL, transporte e autenticação pendentes.
 - Data: 09/12/2026.
 - Decisão: [ADR 0005](../adrs/0005-desfechos-execucao.md).

@@ -1,5 +1,7 @@
 # RFC 0001 — Solicitação interna de extração e relay da outbox
 
+> Atualização em 21/12/2026: esta RFC preserva o recorte e as evidências da entrega original. As observações de ausência de consumidor, HTTP, ACK, recuperação e execução dos testes foram superadas pelas [RFC 0004](0004-recuperacao-desfechos-http.md) e [evidências atuais](../arquitetura.md#evidências-e-limites). Pendências de disponibilidade de ZIP e HML continuam abertas.
+
 - Estado: implementada no fluxo interno; consumidor e coordenação de execução continuam pendentes.
 - Data: 06/12/2026.
 - Decisões: [ADR 0001](../adrs/0001-postgresql-metadados.md), [ADR 0002](../adrs/0002-publicacao-outbox.md), [ADR 0003](../adrs/0003-contexto-duravel.md).

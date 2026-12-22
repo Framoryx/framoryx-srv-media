@@ -1,12 +1,12 @@
 # Kubernetes local com kind
 
-Guia para executar futuramente o serviço de mídia em um cluster kind dedicado, com PostgreSQL, RabbitMQ e Grafana LGTM no mesmo namespace. É um ambiente de laboratório: não representa desenho de produção, durabilidade, escala ou exposição pública.
+Guia para executar manualmente o serviço de mídia em um cluster kind dedicado, com PostgreSQL, RabbitMQ e Grafana LGTM no mesmo namespace. É um ambiente de laboratório: não representa desenho de produção, durabilidade, escala ou exposição pública.
 
 ## Situação da validação
 
 Os manifests, o `Dockerfile` e o `.dockerignore` foram preparados sem execução de ambiente. Em 08/12/2026, a validação foi somente estática: render com `kubectl kustomize`, conferência do YAML gerado e de suas referências, `git diff --check` e Trivy 0.76.2 com checks embarcados, sem atualização remota. Os dez objetos do bundle ficaram consistentes, e Dockerfile/manifests não tiveram achados HIGH/CRITICAL. Nenhum comando de execução de ambiente foi realizado.
 
-Não foram comprovados até o momento: build da imagem, criação do cluster, carga da imagem, rollouts, probes, conexão com PostgreSQL/RabbitMQ, migrações Flyway no cluster, envio OTLP ao Grafana, shutdown nem teste ponta a ponta com o worker. Esses itens permanecem pendentes da primeira execução seguindo este guia.
+A execução deste bundle específico continua sem prova de rollout. Isso é diferente do laboratório coordenado no repositório do worker, que já construiu/escaneou a imagem de mídia em amd64/arm64 e comprovou mídia, worker, PostgreSQL, RabbitMQ e Grafana no kind, com ZIP real e teardown. Para testar essa jornada validada, use na raiz do worker `make kind-test MEDIA_DIR=/caminho/framoryx-srv-media`; consulte o [guia do worker](https://github.com/Framoryx/framoryx-worker-extract/blob/develop/docs/kubernetes-local.md). Os manifests deste guia são independentes e não devem receber a evidência de outro bundle.
 
 ## Escopo
 
@@ -158,7 +158,7 @@ O ConfigMap `media-local-config` é gerado pelo `configMapGenerator`, recebe suf
 | `SERVER_SHUTDOWN` / `SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE` | `graceful` / `20s` |
 | `JAVA_TOOL_OPTIONS` | `-XX:MaxRAMPercentage=70.0 -Djava.io.tmpdir=/tmp` |
 
-O relay do outbox permanece desligado por padrão até existirem coordenação e consumidor; não habilite neste ambiente apenas para testar o fluxo. As probes e a configuração já existentes no código não foram alteradas: os grupos de health e demais ajustes são overrides de ambiente.
+O relay do outbox permanece desligado por padrão neste bundle manual; para coordenação e consumidor já implementados, utilize o laboratório integrado do worker. As probes e a configuração já existentes no código não foram alteradas: os grupos de health e demais ajustes são overrides de ambiente.
 
 Mudanças nas variáveis vindas do Secret só chegam ao serviço após `rollout restart`. Rotação de credenciais nas dependências é um procedimento separado; neste ambiente, o caminho simples é o reset completo do namespace.
 

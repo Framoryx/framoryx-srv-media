@@ -1,5 +1,7 @@
 # Framoryx — serviço de mídia
 
+Veja o [mapa de arquitetura e jornadas](docs/arquitetura.md) para componentes, fronteiras de persistência, diagramas e o estado de cada entrega.
+
 ## RabbitMQ
  
 A configuração Kotlin em `adapter/out/broker/config` define uma topologia de extração com propriedades tipadas. O serviço usa o starter RabbitMQ AMQP 0.9.1 gerenciado pelo Spring Boot. Na versão 4.2, `spring-boot-starter-amqp` passou a atender AMQP 1.0 genérico; `spring-boot-starter-rabbitmq` é o starter correspondente às propriedades `spring.rabbitmq.*` e ao `RabbitTemplate`. Referência: [AMQP no Spring Boot](https://docs.spring.io/spring-boot/reference/messaging/amqp.html).
@@ -19,7 +21,7 @@ Credenciais usam `RABBIT_MQ_USERNAME` e `RABBIT_MQ_PASSWORD`; os defaults `guest
 
 Publisher confirms correlacionados, publisher returns e publicação mandatory estão habilitados. O publisher aguarda e trata confirms/returns; isso não substitui a gravação durável da intenção de despacho ou a idempotência do consumidor. A observação nativa do template e do listener simples está habilitada, usando o tracing existente; o publisher propaga os três IDs customizados nos headers AMQP e conserva o W3C nativo.
 
-O publisher está disponível por porta de saída, sem endpoint de negócio ou consumidor conectado. O despacho durável por outbox está implementado (veja abaixo); política de ACK de consumo, máximo de tentativas e DLQ continuam pendentes. Os testes comuns verificam binding/defaults/overrides, topologia e auto-configuração sem broker. A tarefa separada de integração abaixo executa os mesmos componentes contra um RabbitMQ real temporário.
+O publisher está disponível por porta de saída, sem endpoint de negócio ou consumidor conectado. O despacho durável por outbox está implementado (veja abaixo); o worker local confirma somente após desfecho durável e recupera interrupções até um máximo explícito; mensagens inválidas vão para quarentena. A configuração Amazon MQ de HML continua pendente de execução. Os testes comuns verificam binding/defaults/overrides, topologia e auto-configuração sem broker. A tarefa separada de integração abaixo executa os mesmos componentes contra um RabbitMQ real temporário.
 
 ### Publisher de extrações e logs centralizados
 
@@ -65,7 +67,7 @@ O [contrato serviço–worker](docs/contracts/extraction-coordination.md) e seu 
 
 ### Coordenação interna da execução
 
-`AcquireExtraction` e `LookupExtraction` implementam, sem HTTP, a aquisição idempotente de uma tentativa com lease e a consulta sem efeitos. A implementação foi validada localmente. A aquisição bloqueia a linha do job, lê o relógio do banco depois do lock e grava a reserva em `execution_reservations` (migração V3). Repetir a mesma chave com o mesmo executor durante o lease devolve a mesma atribuição sem renovar; chave obsoleta, outro executor, reserva ativa de outra chave e reserva expirada são rejeitados com códigos estáveis. Expirado o lease sem desfecho, a recuperação opt-in cria nova tentativa para uma chave nova até o máximo configurado e, ao atingi-lo, registra `attempts_exhausted`; desligada, o job permanece inelegível. Falha explícita é terminal. A consulta devolve `NotFound`, `Unassigned`, `Active` com apenas `attemptId` e prazo, `Completed` com o resultado aceito ou `Failed`. Veja [ADR 0007](docs/adrs/0007-recuperacao-ack-duravel.md) e [RFC 0004](docs/rfcs/0004-recuperacao-desfechos-http.md); os testes PostgreSQL reais da recuperação ainda não foram executados.
+`AcquireExtraction` e `LookupExtraction` implementam, por casos de uso independentes de transporte, a aquisição idempotente de uma tentativa com lease e a consulta sem efeitos. A implementação foi validada localmente. A aquisição bloqueia a linha do job, lê o relógio do banco depois do lock e grava a reserva em `execution_reservations` (migração V3). Repetir a mesma chave com o mesmo executor durante o lease devolve a mesma atribuição sem renovar; chave obsoleta, outro executor, reserva ativa de outra chave e reserva expirada são rejeitados com códigos estáveis. Expirado o lease sem desfecho, a recuperação opt-in cria nova tentativa para uma chave nova até o máximo configurado e, ao atingi-lo, registra `attempts_exhausted`; desligada, o job permanece inelegível. Falha explícita é terminal. A consulta devolve `NotFound`, `Unassigned`, `Active` com apenas `attemptId` e prazo, `Completed` com o resultado aceito ou `Failed`. Veja [ADR 0007](docs/adrs/0007-recuperacao-ack-duravel.md) e [RFC 0004](docs/rfcs/0004-recuperacao-desfechos-http.md); os testes PostgreSQL reais e a jornada coordenada no kind foram aprovados, conforme as evidências em [arquitetura](docs/arquitetura.md#evidências-e-limites).
 
 | Propriedade | Default | Regra |
 |---|---|---|
@@ -79,7 +81,7 @@ O [contrato serviço–worker](docs/contracts/extraction-coordination.md) e seu 
 | `framoryx.coordination.recovery.enabled` | `false` | Habilita nova tentativa após lease expirado sem desfecho |
 | `framoryx.coordination.recovery.max-attempts` | Nenhum | Obrigatória e positiva quando a recuperação está ligada; inclui a primeira tentativa |
 
-A coordenação fica desligada no runtime atual. A fábrica de destino só monta a referência; não há upload, SDK S3 ou FFmpeg, e o consumidor Go ainda não usa este fluxo. A recuperação ocorre somente no acquire, sem scheduler; o ACK de consumo deve aguardar desfecho durável (D7). `RenewExtraction`, `CompleteExtraction` e `FailExtraction` complementam os casos de uso internos: renovação monotônica, desfecho único por tentativa e conclusão única por job na migração V4. Duplicatas idênticas preservam o instante original; falhas não disparam retry. O aceite de metadados não cria disponibilidade do ZIP, `ZipArchive`, URL, notificações ou intenções de publicação de resultado, nem atesta o objeto físico. Veja [RFC 0003](docs/rfcs/0003-ciclo-execucao.md) e [ADR 0005](docs/adrs/0005-desfechos-execucao.md). Observabilidade: spans `coordination.acquire`/`coordination.lookup`, eventos `coordination.completed`/`coordination.failed` e timer `framoryx.app.coordination.operation` com labels `operation` e `outcome`. Veja [RFC 0002](docs/rfcs/0002-aquisicao-consulta.md) e [ADR 0004](docs/adrs/0004-aquisicao-execucao.md).
+A coordenação fica desligada por padrão; o laboratório integrado habilita-a explicitamente. A fábrica de destino só monta a referência; não há upload, SDK S3 ou FFmpeg, e o serviço não processa bytes de vídeo. O consumidor Go usa este fluxo no perfil local. A recuperação ocorre somente no acquire, sem scheduler; o ACK de consumo deve aguardar desfecho durável (D7). `RenewExtraction`, `CompleteExtraction` e `FailExtraction` complementam os casos de uso internos: renovação monotônica, desfecho único por tentativa e conclusão única por job na migração V4. Duplicatas idênticas preservam o instante original; falhas não disparam retry. O aceite de metadados não cria disponibilidade do ZIP, `ZipArchive`, URL, notificações ou intenções de publicação de resultado, nem atesta o objeto físico. Veja [RFC 0003](docs/rfcs/0003-ciclo-execucao.md) e [ADR 0005](docs/adrs/0005-desfechos-execucao.md). Observabilidade: spans `coordination.acquire`/`coordination.lookup`, eventos `coordination.completed`/`coordination.failed` e timer `framoryx.app.coordination.operation` com labels `operation` e `outcome`. Veja [RFC 0002](docs/rfcs/0002-aquisicao-consulta.md) e [ADR 0004](docs/adrs/0004-aquisicao-execucao.md).
 
 #### Exposição HTTP com TLS mútuo
 
@@ -118,7 +120,7 @@ O relatório JaCoCo não exclui classes de produção e reprova se faltar evidê
 
 ## Actuator e métricas de resiliência
 
-O starter Actuator está habilitado e `configs/management.yaml` expõe somente `health`, `metrics` e `prometheus` por HTTP, com acesso no máximo de leitura. Os endpoints usam a mesma porta da aplicação e o prefixo `/actuator`. Detalhes dos componentes de saúde não são divulgados. Não há autenticação do Actuator configurada nesta etapa; a restrição de acesso na implantação permanece a definir.
+O starter Actuator está habilitado e `configs/management.yaml` expõe somente `health`, `metrics` e `prometheus` por HTTP, com acesso no máximo de leitura. Os endpoints usam a mesma porta da aplicação e o prefixo `/actuator`. Detalhes dos componentes de saúde não são divulgados. Não há autorização específica do Actuator nesta etapa. Quando a coordenação HTTP habilita mTLS, o certificado de cliente é obrigatório também no Actuator; política de rede e eventual listener de gestão separado para HML permanecem a definir.
 
 | Endpoint | Uso |
 |---|---|
