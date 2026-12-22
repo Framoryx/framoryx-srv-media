@@ -21,10 +21,10 @@ Revisão: 21/12/2026. Este mapa descreve a implementação na develop. Os diagra
 |---|---|---|
 | [Mídia](https://github.com/Framoryx/framoryx-srv-media) | Domínio, PostgreSQL, outbox e coordenação técnica | API pública, disponibilidade de ZIP e efeitos de produto |
 | [Worker](https://github.com/Framoryx/framoryx-worker-extract/blob/develop/docs/arquitetura.md) | Consumo, FFmpeg, ZIP, storage local e supervisão | S3, perfil remoto e operação HML |
-| [Identidade e usuários](https://github.com/Framoryx/framoryx-srv-authenticator/blob/develop/docs/arquitetura.md) | Cadastro, consulta e autorização própria com HTTP Basic provisório | Contrato de identidade integrado; não participa do laboratório de extração |
+| [Identidade e usuários](https://github.com/Framoryx/framoryx-srv-authenticator/blob/e6ab7f7da9484c1522c5b9bc377674663b0bacdd/docs/arquitetura.md) | Cadastro, consulta e autorização própria com HTTP Basic provisório | Contrato de identidade integrado; não participa do laboratório de extração |
 | [Plataforma](https://github.com/Framoryx/framoryx-platform/blob/develop/docs/arquitetura.md) | Helm, GitOps e código Terraform HML genéricos | Bootstrap, provisionamento e entrega operacional |
 
-A base do autenticador não comprova um fluxo OAuth2/OIDC ou emissão de tokens. O BFF é uma fronteira prevista, sem repositório/implementação encontrados nesta revisão; o desenho não escolhe seu contrato público.
+O mapa documental do autenticador está em revisão na [PR 4](https://github.com/Framoryx/framoryx-srv-authenticator/pull/4); a referência acima aponta para sua revisão imutável, disponível antes do merge. A base do autenticador não comprova um fluxo OAuth2/OIDC ou emissão de tokens. O BFF é uma fronteira prevista, sem repositório/implementação encontrados nesta revisão; o desenho não escolhe seu contrato público.
 
 ## Contexto do sistema e interfaces previstas
 
