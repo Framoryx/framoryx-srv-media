@@ -1,6 +1,6 @@
 # Contrato de coordenação de extrações — provedor Spring
 
-Estado: contrato HTTP em proposta revisável, versão `0.2.0-draft`, 20/12/2026 (revisão anterior `0.1.1-draft`, 30/11/2026); rotas preservadas e schema estendido com `kind: failed` em acquire e lookup. Recuperação após lease expirado, ACK somente após desfecho durável e rotas de desfecho opt-in estão na [ADR 0007](../adrs/0007-recuperacao-ack-duravel.md) e na [RFC 0004](../rfcs/0004-recuperacao-desfechos-http.md); seus testes PostgreSQL reais ainda não foram executados e não há prova ponta a ponta com o worker. Aquisição e consulta existem como casos de uso internos validados localmente, desligados por padrão e sem rota ([RFC 0002](../rfcs/0002-aquisicao-consulta.md), [ADR 0004](../adrs/0004-aquisicao-execucao.md)); veja [Implementação interna](#implementação-interna-de-aquisição-e-consulta). Este documento formaliza, na contraparte Spring, a proposta de coordenação elaborada no repositório do worker. Renovação, conclusão e falha também existem como casos de uso internos ([RFC 0003](../rfcs/0003-ciclo-execucao.md)). Acquire, lookup e renew podem ser expostos por HTTP com TLS mútuo, em configuração opt-in ([ADR 0006](../adrs/0006-coordenacao-mtls.md)); complete e fail exigem a flag adicional `framoryx.coordination.http.outcomes-enabled`. O aceite de metadados não implementa disponibilidade, `ZipArchive` nem publicação de resultado. Cadastro, outbox e reservas de execução estão descritos em [persistência PostgreSQL](../database.md). A [especificação OpenAPI 3.1.1](extraction-coordination.openapi.yaml) descreve a representação; este documento descreve garantias transacionais, de concorrência e de idempotência que um schema não demonstra, além do estado de implementação e das decisões pendentes.
+Estado: contrato HTTP em proposta revisável, versão `0.2.0-draft`, 20/12/2026 (revisão anterior `0.1.1-draft`, 30/11/2026); rotas preservadas e schema estendido com `kind: failed` em acquire e lookup. Recuperação após lease expirado, ACK somente após desfecho durável e rotas de desfecho opt-in estão na [ADR 0007](../adrs/0007-recuperacao-ack-duravel.md) e na [RFC 0004](../rfcs/0004-recuperacao-desfechos-http.md); os testes PostgreSQL reais e a jornada técnica com o worker passaram no host e no kind, conforme [evidências](../arquitetura.md#evidências-e-limites). Aquisição e consulta existem como casos de uso internos validados localmente, desligados por padrão, com rotas opt-in ([RFC 0002](../rfcs/0002-aquisicao-consulta.md), [ADR 0004](../adrs/0004-aquisicao-execucao.md)); veja [Implementação interna](#implementação-interna-de-aquisição-e-consulta). Este documento formaliza, na contraparte Spring, a proposta de coordenação elaborada no repositório do worker. Renovação, conclusão e falha também existem como casos de uso internos ([RFC 0003](../rfcs/0003-ciclo-execucao.md)). Acquire, lookup e renew podem ser expostos por HTTP com TLS mútuo, em configuração opt-in ([ADR 0006](../adrs/0006-coordenacao-mtls.md)); complete e fail exigem a flag adicional `framoryx.coordination.http.outcomes-enabled`. O aceite de metadados não implementa disponibilidade, `ZipArchive` nem publicação de resultado. Cadastro, outbox e reservas de execução estão descritos em [persistência PostgreSQL](../database.md). A [especificação OpenAPI 3.1.1](extraction-coordination.openapi.yaml) descreve a representação; este documento descreve garantias transacionais, de concorrência e de idempotência que um schema não demonstra, além do estado de implementação e das decisões pendentes.
 
 A base é a proposta `0.1.0-draft` do worker (`docs/contracts/extraction-coordination.*` e RFC 0001 em `docs/rfcs/0001-extraction-execution.md` do repositório `Framoryx/framoryx-worker-extract`), também em revisão. Operações, rotas e campos foram preservados. Esta revisão descreve os cabeçalhos atuais do serviço, remove `x-request-id` do contrato de entrada e deixa o requestId local na resposta. A consulta sem efeitos não retorna conflito de tentativa (`409`); seus estados são resumidos na resposta 200. Estas clarificações diferenciam a revisão do draft de origem. Veja [Rastreabilidade](#rastreabilidade).
 
@@ -19,11 +19,11 @@ O serviço de mídia é a fonte de verdade de metadados, jobs, tentativas, resul
 | Domínio | Modos, trechos e resultado validados | `ExtractionJob`, `ExtractionAttempt`, `ExecutionReservation`, `ExtractionResult`, `ZipArchive` e objetos de valor; com registros internos `ExecutionCompletion` e `ExecutionFailure` |
 | Autenticação interna | Cliente mTLS com CA do serviço e certificado do worker | TLS mútuo obrigatório; `executorId` = única URI SAN do certificado, autorizada por lista explícita |
 
-Nada neste documento declara integração ponta a ponta com o worker Go. A correspondência é de contrato; compatibilidade real exige testes contra as duas implementações.
+A jornada técnica entre as duas implementações foi validada; isso não transforma a revisão draft em contrato de API pública nem comprova armazenamento S3 ou disponibilidade de download.
 
 ## Implementação interna de aquisição e consulta
 
-Esta seção descreve o que o código deste serviço faz hoje, sem rota HTTP. O restante do documento continua sendo o contrato proposto. Detalhes em [RFC 0002](../rfcs/0002-aquisicao-consulta.md) e [ADR 0004](../adrs/0004-aquisicao-execucao.md).
+Esta seção descreve os casos de uso internos consumidos pelas rotas HTTP opt-in. O restante do documento continua sendo o contrato proposto. Detalhes em [RFC 0002](../rfcs/0002-aquisicao-consulta.md) e [ADR 0004](../adrs/0004-aquisicao-execucao.md).
 
 | Contrato proposto | Implementação interna atual |
 | --- | --- |
@@ -119,7 +119,7 @@ A transação de conclusão deve:
 4. Validar vídeo, job, tentativa, medidas e destino contra a atribuição persistida, sem confiar apenas nos campos recebidos.
 5. Persistir resultado, transições, instante de disponibilidade e intenções duráveis de efeitos na mesma transação e responder 200 somente após o commit.
 
-A implementação deverá garantir um resultado oficial por job e serializar aquisição, renovação, conclusão e falha concorrentes com garantias do PostgreSQL (bloqueio por job e restrições de unicidade descritos no ADR 0005). Resultados iguais concorrentes convergem ao mesmo aceite; conteúdos diferentes nunca são ambos aceitos. Nenhuma transação permanece aberta durante o processamento do vídeo. Para a aquisição, a serialização por `FOR UPDATE OF job` e as tabelas estão no [ADR 0004](../adrs/0004-aquisicao-execucao.md); a outbox está no [ADR 0002](../adrs/0002-publicacao-outbox.md). A estratégia interna para renovação, conclusão e falha está no [ADR 0005](../adrs/0005-desfechos-execucao.md); efeitos de disponibilidade/publicação continuam pendentes.
+A implementação garante um resultado oficial por job e serializar aquisição, renovação, conclusão e falha concorrentes com garantias do PostgreSQL (bloqueio por job e restrições de unicidade descritos no ADR 0005). Resultados iguais concorrentes convergem ao mesmo aceite; conteúdos diferentes nunca são ambos aceitos. Nenhuma transação permanece aberta durante o processamento do vídeo. Para a aquisição, a serialização por `FOR UPDATE OF job` e as tabelas estão no [ADR 0004](../adrs/0004-aquisicao-execucao.md); a outbox está no [ADR 0002](../adrs/0002-publicacao-outbox.md). A estratégia interna para renovação, conclusão e falha está no [ADR 0005](../adrs/0005-desfechos-execucao.md); efeitos de disponibilidade/publicação continuam pendentes.
 
 O ZIP precisa de frames e tamanho positivos; `processingDurationNs=0` é válido. Origem e destino não podem coincidir em bucket e chave, mesmo com versões diferentes. O arquivo confirmado usa bucket/chave do destino autorizado e, quando a versão do destino foi fixada e não é vazia, a mesma versão. Referência e medidas recebidas não provam existência ou integridade física: a validação de evidências do armazenamento precisa ser definida antes do aceite real.
 
@@ -136,7 +136,7 @@ Falha idêntica já aceita é reconhecida antes de exigir lease, preservando `re
 | HTTP | Código | Tratamento |
 | --- | --- | --- |
 | 400 | `invalid_request` | JSON, representação ou regra de domínio inválida; sem aceitação parcial |
-| 401/403 | `unauthenticated` / `forbidden` | Reservados à integração protegida; mecanismo pendente |
+| 401/403 | `unauthenticated` / `forbidden` | Identidade técnica por certificado mTLS e URI SAN autorizada |
 | 404 | `job_not_found` | Estado indisponível; não prova ausência de efeitos anteriores |
 | 409 | `job_not_eligible` / `attempt_unavailable` | Aquisição recusada; não executar |
 | 409 | `attempt_obsolete` | Aquisição/tentativa expirada, encerrada ou substituída |
@@ -145,7 +145,7 @@ Falha idêntica já aceita é reconhecida antes de exigir lease, preservando `re
 
 Os erros seguem [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html) com `code` como extensão estável, `type=about:blank` e textos em português. A decisão do cliente usa status e `code`, nunca `detail`. Não devolver credenciais, tokens, stack traces ou IDs de rastreabilidade no corpo. Timeout ou conexão interrompida não provam ausência de commit.
 
-O `GlobalExceptionHandler` atual responde com `ApiExceptionResponse` (`status`, `timestamp`, `message`, `path`, `subErrors`), sem `code` e sem `application/problem+json`. Ele não implementa estes endpoints e não foi alterado. O adapter futuro precisa produzir a representação `Problem` para as rotas de coordenação, por handler dedicado ou alinhamento do existente, decisão ainda pendente.
+O `GlobalExceptionHandler` atual responde com `ApiExceptionResponse` (`status`, `timestamp`, `message`, `path`, `subErrors`), sem `code` e sem `application/problem+json`. Ele não implementa estes endpoints e não foi alterado. As rotas funcionais de coordenação usam `CoordinationProblem` dedicado para produzir `application/problem+json`, sem alterar a resposta do handler MVC geral.
 
 ## Representação e limites do schema
 
@@ -166,8 +166,8 @@ O schema valida campos, tipos, enums, faixas, ao menos um trecho e intervalo pos
 | `mode`, `imageFormat` | `ExtractionMode`, `ImageFormat` | Mapeamento explícito `sampling`/`all_frames` e `png`/`jpeg` |
 | `startNs`, `endNs`, `frameIntervalNs` | `VideoSegment.start/end`, `ExtractionOptions.frameInterval` (`Duration`) | O construtor tem default `Duration.ZERO`; o adapter deve exigir o campo explícito |
 | `ExtractionResult` | `ExtractionResult` (`processingDuration` em `Duration`) | — |
-| `completedAt` | `ZipArchive.availableAt` como candidato | Equivalência entre conclusão e disponibilidade a confirmar |
-| `destination`, `leaseExpiresAt` | `ExecutionReservation.destination`, `ExecutionReservation.leaseExpiresAt` | Mapeamento para a representação HTTP pendente |
+| `completedAt` | `ExecutionCompletion.completedAt` | Instante do aceite técnico; distinto de disponibilidade do ZIP |
+| `destination`, `leaseExpiresAt` | `ExecutionReservation.destination`, `ExecutionReservation.leaseExpiresAt` | Mapeamento implementado em `CoordinationResponse` |
 | `FailureReport`, `recordedAt` | `FailureReport` e `ExecutionFailure` | Falha terminal do job, sem retry automático; `attempts_exhausted` gerado pelo serviço |
 
 `ZipArchive.create` já verifica que tentativa, resultado, job e vídeo pertencem ao mesmo job. `ExecutionReservation` verifica destino diferente da origem em bucket e chave. A conclusão interna verifica o destino autorizado e persiste o resultado; evidências físicas e efeitos de disponibilidade/publicação continuam pendentes.
@@ -176,7 +176,7 @@ O schema valida campos, tipos, enums, faixas, ao menos um trecho e intervalo pos
 
 O [contrato AMQP v1](extraction-requested-v1.md) já implementado publica `{schemaVersion, jobId}` com `message_id` estável fornecido pelo chamador. A mensagem avisa que um job existe; não atribui tentativa, lease ou destino. O worker obtém esses dados somente por `acquire`.
 
-Confirmação positiva do broker significa aceite da publicação sem return observado. Ela não indica consumo, aquisição, processamento ou conclusão. O ACK de consumo pelo worker ocorre somente após desfecho durável (`completed` ou `failed`), conforme D7 na [ADR 0007](../adrs/0007-recuperacao-ack-duravel.md); ele não substitui `complete`, e `attempt_obsolete` não o autoriza. A implementação no consumidor ainda está pendente.
+Confirmação positiva do broker significa aceite da publicação sem return observado. Ela não indica consumo, aquisição, processamento ou conclusão. O ACK de consumo pelo worker ocorre somente após desfecho durável (`completed` ou `failed`), conforme D7 na [ADR 0007](../adrs/0007-recuperacao-ack-duravel.md); ele não substitui `complete`, e `attempt_obsolete` não o autoriza. A implementação está ligada ao runtime Go no perfil local.
 
 O contrato AMQP e este contrato exigem que a chave de aquisição distinga execuções independentes. Como redeliveries preservam o `message_id`, usar somente esse valor faria executores distintos compartilharem a mesma autorização. A identidade estável da mensagem é correlação de despacho, não credencial nem chave suficiente de posse.
 
@@ -190,7 +190,7 @@ Comportamento atual do filtro HTTP deste serviço, que os endpoints herdarão:
 | `x-correlation-id`, `x-journal-id`, `x-session-id` | Valor único, não branco e sem caracteres de controle é preservado como string opaca; caso contrário, UUID gerado | Valor efetivo |
 | `x-request-id` | Fora do contrato de entrada; se recebido, ignorado. O serviço gera `requestId` local por requisição | `requestId` local (UUID) |
 
-Os IDs ficam no MDC e são incluídos pelo Logback; não aparecem no corpo de erro. Nenhum deles participa de idempotência ou autorização, e o contexto recebido só será confiável depois de verificada a origem pelo mecanismo pendente.
+Os IDs ficam no MDC e são incluídos pelo Logback; não aparecem no corpo de erro. Nenhum deles participa de idempotência ou autorização, e o contexto recebido não é credencial; a identidade do executor vem exclusivamente do certificado autorizado.
 
 Diferenças com a proposta do worker, sem decisão tomada: o worker trata `x-correlation-id` como UUID v4 e substitui valores inválidos, enquanto o serviço aceita strings opacas; o worker gera `x-request-id` por chamada, enquanto o serviço não adota o valor recebido; `x-journal-id` e `x-session-id` existem somente no serviço. O OpenAPI descreve os cabeçalhos como `string` sem formato forçado. Unificar formatos exige decisão explícita.
 
@@ -215,7 +215,7 @@ Diferenças com a proposta do worker, sem decisão tomada: o worker trata `x-cor
 | Máximo de tentativas atingido | `attempts_exhausted` gravado uma vez e devolvido como `failed` nas repetições |
 | Falha explícita ou conclusão aceita | Nunca recuperadas; `failed`/`completed` para qualquer nova entrega |
 
-Os cenários de aquisição e consulta sem HTTP foram verificados localmente conforme a [RFC 0002](../rfcs/0002-aquisicao-consulta.md#verificação); as transições internas e a V4 estão descritas na [RFC 0003](../rfcs/0003-ciclo-execucao.md). Recuperação e rotas de desfecho estão na [RFC 0004](../rfcs/0004-recuperacao-desfechos-http.md); os testes PostgreSQL reais da recuperação estão escritos e ainda não foram executados. Efeitos de disponibilidade/publicação e prova ponta a ponta com o worker permanecem pendentes. Validar o OpenAPI e seus exemplos comprova consistência de representação. Concorrência, durabilidade, autorização, lease e recuperação exigem testes contra a implementação e o banco escolhidos.
+Os cenários de aquisição e consulta sem HTTP foram verificados localmente conforme a [RFC 0002](../rfcs/0002-aquisicao-consulta.md#verificação); as transições internas e a V4 estão descritas na [RFC 0003](../rfcs/0003-ciclo-execucao.md). Recuperação e rotas de desfecho estão na [RFC 0004](../rfcs/0004-recuperacao-desfechos-http.md); os testes PostgreSQL reais e a jornada técnica com o worker no kind passaram conforme [evidências atuais](../arquitetura.md#evidências-e-limites). Efeitos de disponibilidade/publicação e a jornada pública continuam pendentes. Validar o OpenAPI e seus exemplos comprova consistência de representação. Concorrência, durabilidade, autorização, lease e recuperação exigem testes contra a implementação e o banco escolhidos.
 
 ## Decisões pendentes
 

@@ -25,7 +25,7 @@ Os nomes com ponto são chaves literais no JSON. `logger_name` e `thread_name` s
 
 IDs não são concatenados à mensagem nem repetidos em cada adapter. O filtro e os mecanismos de propagação existentes mantêm o escopo e o restauram ao terminar; o formatter não cria IDs. Logs fora de uma operação, como inicialização e encerramento, podem omiti-los. No worker, o `slog.Handler` recebe o `context.Context` explicitamente; chamadas sem contexto não descobrem automaticamente a goroutine ou a jornada.
 
-A padronização dos campos não muda o contrato de headers. Spring aceita correlation/journal/session da requisição e gera requestId local. O worker atualmente tem correlation/request no seu contexto e trace/span pelo OpenTelemetry; journal/session não são inventados. A diferença de aceitação de correlationId opaco no Spring versus UUID no worker continua registrada para o alinhamento do transporte.
+A padronização dos campos não muda o contrato de headers. Spring e consumidor Go capturam correlation/journal/session recebidos e criam requestId local para cada operação. O worker valida os headers antes de formar seu contexto e não inventa journal/session ausentes. W3C propaga trace/span pela instrumentação nativa. Os identificadores disponíveis são enriquecidos no MDC/log e em atributos dos spans; não são labels de métricas. A regra histórica de correlationId exclusivamente UUID não descreve mais o transporte atual.
 
 ## Eventos do serviço
 

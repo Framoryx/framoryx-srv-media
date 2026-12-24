@@ -2,7 +2,7 @@
 
 ## Estado verificável
 
-O serviço persiste metadados e coordenação em PostgreSQL, publica solicitações por outbox/RabbitMQ e oferece acquire, lookup e renew por HTTP com mTLS opt-in. Complete e fail têm implementação interna; a exposição aguarda evidência física do resultado e efeitos de disponibilidade. A prova com o cliente Go real permanece pendente. A CI valida PRs e pushes para develop e main com os mesmos jobs.
+O serviço persiste metadados e coordenação em PostgreSQL, publica solicitações por outbox/RabbitMQ e oferece as cinco operações de coordenação por HTTP mTLS opt-in; complete/fail exigem flag adicional. A jornada técnica com cliente Go, FFmpeg, armazenamento local e ZIP passou no host e no kind. Esse aceite não publica disponibilidade nem URL de download. Veja [arquitetura](arquitetura.md). A CI valida PRs e pushes para develop/main com os mesmos gates.
 
 Os manifests em deploy/k8s/local são uma prévia local. A promoção para homologação exige configuração específica e evidência de execução.
 
@@ -25,14 +25,14 @@ Certificados e chaves devem ser montados a partir do mecanismo de segredos do am
 
 ## Sequência de implantação proposta
 
-1. Exercitar cliente Go e servidor Spring com mTLS, dados de teste e PostgreSQL, registrando a prova da fronteira real.
-2. Concluir validação do ZIP, disponibilidade e contrato de conclusão/falha.
-3. Ligar processamento, armazenamento e consumo do worker com política de confirmação e recuperação aprovada.
-4. Definir conta/região AWS, rede, plataforma Kubernetes, estratégia PostgreSQL/RabbitMQ, DNS, certificados, segredos e orçamento.
-5. Criar Terraform com estado remoto protegido e revisão do plano; criar overlay de homologação com probes, recursos, rede e configuração dos serviços.
-6. Executar smoke test do envio até o ZIP disponível e ensaio de falha/reinício.
+1. Preservar a prova técnica local já concluída e seus cenários de recuperação/ACK.
+2. Implementar disponibilidade do ZIP, API pública e storage remoto somente nas respectivas etapas autorizadas.
+3. Preencher conta/região, DNS, certificados, segredos, recursos e orçamento de HML.
+4. Validar plano Terraform e valores Helm de HML, sem tratar arquivos existentes como recursos provisionados.
+5. Exercitar restauração, rotação de certificados e falha/reinício com serviços gerenciados.
+6. Executar smoke do envio até ZIP disponível antes de declarar o fluxo de produto completo.
 
-A escolha entre serviços gerenciados e componentes no cluster permanece pendente. Os manifests e o plano Terraform devem refletir essa escolha antes da criação de recursos.
+EKS (mínimo inicial de um cluster, preparado para vários), Amazon MQ e PostgreSQL gerenciado/RDS são o destino aprovado. A base Terraform está no repositório de plataforma; sua presença não comprova apply. Configuração por aplicação e templates Helm reutilizáveis também existem. Não há evidência de HML provisionada, ECR/Argo entregando esta aplicação ou comunicação multicluster configurada.
 
 ## Referências
 
