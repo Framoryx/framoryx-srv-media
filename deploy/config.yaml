@@ -21,7 +21,13 @@ configMap:
     FRAMORYX_COORDINATION_ENABLED: "false"
     FRAMORYX_COORDINATION_HTTP_ENABLED: "false"
 route:
-  enabled: false
+  enabled: true
+  host: media.hml.example.invalid
+  path: /
+  gateway:
+    name: public
+    namespace: gateway-system
+    sectionName: https
 resources:
   requests:
     cpu: 200m
